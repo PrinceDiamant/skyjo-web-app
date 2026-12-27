@@ -1,0 +1,2395 @@
+/**
+ * Skyjo Mobile-First PWA Client Application.
+ *
+ * - 7 clean dedicated screens (Home, Singleplayer Setup, Multiplayer, Lobby, Game Table, Stats, Rules)
+ * - Client-side offline Singleplayer with Save & Resume + 5-Stage Taktik-Curriculum + Pairwise Elo
+ * - Authoritative WebSocket Multiplayer with 5-box room code, QR-code invite, explicit + Bot lobby,
+ *   cookie session reload recovery, and 30s reconnect countdown
+ * - Synchronized 60fps flying card & 3D flip animations with overlap-free table stage
+ */
+
+import {
+  PHASES,
+  applyAction,
+  createGameState,
+  sanitizeStateForPlayer,
+  startNewRound,
+} from './engine.js';
+import { chooseBotAction } from './bot.js';
+import {
+  ELO_MIN,
+  ELO_PROFI,
+  ELO_GODMODE,
+  ELO_METER_ANCHORS,
+  DEFAULT_PLAYER_ELO,
+  difficultyToElo,
+  normalizeDifficultyTag,
+  getEloRankInfo,
+  updatePairwiseElo,
+} from './skill-curriculum.js';
+import { sound } from './audio.js';
+import {
+  loadStats,
+  recordSingleplayerGame,
+  recordSingleplayerRound,
+  recordSingleplayerTriple,
+  resetStats,
+  loadAdaptiveSkillState,
+  saveAdaptiveSkillState,
+  resetAdaptiveSkillState,
+  saveSavedSingleplayerGame,
+  loadSavedSingleplayerGame,
+  clearSavedSingleplayerGame,
+} from './stats.js';
+import {
+  captureTableSnapshotRects,
+  animateGameTransition,
+  showFinalRoundBanner,
+} from './card-anim.js';
+import { renderQrSvg } from './qr.js';
+
+const BOT_NAMES = ['Klara', 'Milo', 'Nora', 'Timo', 'Lina', 'Felix', 'Hannah', 'Emil'];
+const THEME_KEY = 'skyjo_theme_v2';
+const NAME_KEY = 'skyjo_player_name_v1';
+const SP_CFG_KEY = 'skyjo_sp_config_v2';
+
+// Unified 5-tier scale used consistently in Singleplayer, Lobby Bots & Disconnect Replacement
+const UNIFIED_BOT_TIERS = [
+  { tag: 'easy', elo: 650, emoji: '🌱', label: 'Anfänger' },
+  { tag: 'medium', elo: 1000, emoji: '🎲', label: 'Freizeit' },
+  { tag: 'tactician', elo: 1250, emoji: '🎯', label: 'Taktiker' },
+  { tag: 'hard', elo: 1500, emoji: '🧠', label: 'Profi' },
+  { tag: 'expert', elo: ELO_GODMODE, emoji: '👑', label: 'Godmode' },
+];
+
+const $ = (id) => document.getElementById(id);
+
+function loadSavedSpConfig() {
+  const fallback = {
+    playerCount: 4,
+    endPreset: 'classic', // 'quick' | 'classic' | 'custom'
+    endMode: 'points',
+    targetPoints: 100,
+    targetRounds: 5,
+    adaptive: true,
+    masterElo: 1000,
+    masterGodmode: false,
+    botDifficulties: ['elo:1000', 'elo:1000', 'elo:1000', 'elo:1000', 'elo:1000', 'elo:1000', 'elo:1000'],
+  };
+  try {
+    const raw = localStorage.getItem(SP_CFG_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw);
+    return {
+      ...fallback,
+      ...p,
+      playerCount: Math.max(2, Math.min(8, Number(p.playerCount) || 4)),
+      targetPoints: Math.max(50, Math.min(200, Number(p.targetPoints) || 100)),
+      targetRounds: Math.max(1, Math.min(15, Number(p.targetRounds) || 5)),
+      botDifficulties: Array.isArray(p.botDifficulties) && p.botDifficulties.length === 7
+        ? p.botDifficulties.map(normalizeDifficultyTag)
+        : fallback.botDifficulties,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function persistSpConfig() {
+  try {
+    localStorage.setItem(SP_CFG_KEY, JSON.stringify(appState.spConfig));
+  } catch {}
+}
+
+const appState = {
+  view: 'home',
+  prevView: 'home',
+  mode: null, // 'single' | 'multi'
+  playerName: localStorage.getItem(NAME_KEY) || '',
+  activeRoomFromSession: null,
+
+  spConfig: loadSavedSpConfig(),
+  spSkill: loadAdaptiveSkillState(),
+  spLastSkillChange: null,
+  spRawState: null,
+  spBotTimer: null,
+  spRecordedRound: 0,
+  spRecordedGame: false,
+
+  mpRoomCode: null,
+  mpWs: null,
+  mpReconnectTimer: null,
+  mpReconnectAttempt: 0,
+  mpRoom: null,
+  mpServerOffsetMs: 0,
+  mpTickInterval: null,
+  mpIntentionalLeave: false,
+
+  currentViewState: null,
+  prevRenderedGame: null,
+  prevMyBoardSnap: null,
+  shownSummaryKey: null,
+  lastFinalRoundShownKey: null,
+  zoomedOpponentId: null,
+  deferredBannerTimer: null,
+  deferredBannerState: null,
+  confirmAction: null,
+  deferredInstallPrompt: null,
+  toastTimer: null,
+};
+
+// ============================================================================
+// ICONS, THEME, SOUND, TOAST & NAVIGATION
+// ============================================================================
+
+const ICON_SOUND_ON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>';
+const ICON_SOUND_OFF =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+const ICON_SUN =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const ICON_MOON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>';
+
+function setView(viewName, { recordPrev = true } = {}) {
+  if (recordPrev && appState.view !== viewName) {
+    appState.prevView = appState.view;
+  }
+  appState.view = viewName;
+
+  for (const el of document.querySelectorAll('.view')) {
+    el.classList.toggle('active', el.id === `view-${viewName}`);
+  }
+  document.body.classList.toggle(
+    'has-sticky-footer',
+    viewName === 'sp-setup' || viewName === 'lobby'
+  );
+
+  // Always reset scroll position on screen transitions (fixes menu scroll bug!)
+  window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  const activeView = $(`view-${viewName}`);
+  if (activeView) {
+    const scroller = activeView.querySelector('.page-scroll');
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  if (viewName === 'home') {
+    refreshHomeIdentityAndBanners();
+  } else if (viewName === 'sp-setup') {
+    renderSingleplayerSetup();
+  } else if (viewName === 'online') {
+    updateOnlineIndicator();
+  }
+}
+
+function showToast(message, durationMs = 2400) {
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.remove('hidden');
+  clearTimeout(appState.toastTimer);
+  appState.toastTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, durationMs);
+}
+
+function applyTheme(theme) {
+  const resolved = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', resolved);
+  localStorage.setItem(THEME_KEY, resolved);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', resolved === 'light' ? '#f3f0e7' : '#0a2326');
+  }
+  const icon = resolved === 'dark' ? ICON_SUN : ICON_MOON;
+  $('btn-home-theme').innerHTML = icon;
+  $('btn-game-theme').innerHTML = icon;
+}
+
+function updateSoundButtons() {
+  const icon = sound.isEnabled() ? ICON_SOUND_ON : ICON_SOUND_OFF;
+  $('btn-home-sound').innerHTML = icon;
+  $('btn-game-sound').innerHTML = icon;
+}
+
+function openModal(id) {
+  const el = $(id);
+  if (el) el.classList.remove('hidden');
+}
+
+function closeModal(id) {
+  const el = $(id);
+  if (el) el.classList.add('hidden');
+}
+
+function closeAllModals() {
+  document.querySelectorAll('.modal-backdrop').forEach((el) => el.classList.add('hidden'));
+}
+
+function openConfirmModal({ title, description, confirmLabel = 'Bestätigen', onConfirm }) {
+  $('modal-confirm-title').textContent = title;
+  $('modal-confirm-desc').textContent = description;
+  $('btn-confirm-ok').textContent = confirmLabel;
+  appState.confirmAction = onConfirm;
+  openModal('modal-confirm');
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getEffectiveName() {
+  return (appState.playerName || '').trim() || 'Du';
+}
+
+function formatPlayerNameWithSelf(name, isMe) {
+  const clean = String(name || '').trim() || 'Du';
+  if (!isMe || clean.toLowerCase() === 'du') return escapeHtml(clean);
+  return `${escapeHtml(clean)} (Du)`;
+}
+
+function getCardColorClass(value) {
+  if (value <= -1) return 'val-neg';
+  if (value === 0) return 'val-zero';
+  if (value <= 4) return 'val-low';
+  if (value <= 8) return 'val-mid';
+  return 'val-high';
+}
+
+// Consistent 6/9 underlines on BOTH main digit and corner indices
+function renderCardMarkup(value, extraClass = '') {
+  const colorCls = getCardColorClass(value);
+  const underlineCls = value === 6 || value === 9 ? ' underlined' : '';
+  return `
+    <div class="skyjo-card ${colorCls} ${extraClass}">
+      <span class="card-corner tl${underlineCls}">${value}</span>
+      <span class="card-main-num${underlineCls}">${value}</span>
+      <span class="card-corner br${underlineCls}">${value}</span>
+    </div>
+  `;
+}
+
+function renderBackCardMarkup(extraClass = '') {
+  return `
+    <div class="skyjo-card card-back ${extraClass}">
+      <div class="card-back-mosaic"><span>SKYJO</span></div>
+    </div>
+  `;
+}
+
+function mapDifficultyToUnifiedTier(diff) {
+  const norm = normalizeDifficultyTag(diff);
+  if (norm === 'expert') return UNIFIED_BOT_TIERS[4];
+  const elo = difficultyToElo(norm);
+  if (elo <= 825) return UNIFIED_BOT_TIERS[0];
+  if (elo <= 1125) return UNIFIED_BOT_TIERS[1];
+  if (elo <= 1375) return UNIFIED_BOT_TIERS[2];
+  return UNIFIED_BOT_TIERS[3];
+}
+
+function formatBotShortLabel(diff) {
+  const norm = normalizeDifficultyTag(diff);
+  if (norm === 'expert') return '👑 Godmode';
+  const elo = difficultyToElo(norm);
+  const info = getEloRankInfo(elo);
+  return `${info.emoji} ${info.shortLabel} (${elo})`;
+}
+
+// ============================================================================
+// HOME SCREEN & IDENTITY
+// ============================================================================
+
+function refreshHomeIdentityAndBanners() {
+  $('home-name-label').textContent = getEffectiveName();
+  appState.spSkill = loadAdaptiveSkillState();
+  const rank = getEloRankInfo(appState.spSkill.elo);
+  $('home-elo-label').textContent = `${rank.emoji} ${rank.elo}`;
+
+  // Saved Singleplayer resume banner
+  const saved = loadSavedSingleplayerGame();
+  const spBanner = $('saved-sp-banner');
+  if (saved && saved.state && saved.state.phase !== PHASES.GAME_OVER) {
+    const pCount = saved.state.players.length;
+    $('saved-sp-label').textContent = `Runde ${saved.state.roundNumber} · ${pCount} Spieler`;
+    spBanner.classList.remove('hidden');
+  } else {
+    spBanner.classList.add('hidden');
+  }
+
+  // Active Multiplayer rejoin banner
+  if (appState.activeRoomFromSession) {
+    $('rejoin-room-label').textContent = `Raum ${appState.activeRoomFromSession}`;
+    $('rejoin-banner').classList.remove('hidden');
+  } else {
+    $('rejoin-banner').classList.add('hidden');
+  }
+}
+
+async function savePlayerName(rawName) {
+  const cleaned = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 18);
+  appState.playerName = cleaned;
+  localStorage.setItem(NAME_KEY, cleaned);
+  refreshHomeIdentityAndBanners();
+  if (navigator.onLine) {
+    try {
+      await fetch('/api/session/name', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ name: getEffectiveName() }),
+      });
+    } catch {}
+  }
+}
+
+// ============================================================================
+// ELO METER (Only shown in Stats Screen & Game-Over Summary — never duplicated)
+// ============================================================================
+
+function renderEloMeterHtml(elo, { trendHtml = '', headerLabel = 'Dein Elo-Rating' } = {}) {
+  const info = getEloRankInfo(elo);
+  const pct = Math.max(0, Math.min(100, info.percent));
+  const nodesHtml = ELO_METER_ANCHORS.map((anchor) => {
+    const pos = ((anchor.elo - ELO_MIN) / (ELO_PROFI - ELO_MIN)) * 100;
+    const isNearest = Math.abs(info.elo - anchor.elo) < 160;
+    return `
+      <div class="skill-node${isNearest ? ' is-nearest' : ''}" style="left:${pos.toFixed(1)}%">
+        <span class="skill-node-emoji">${anchor.emoji}</span>
+        <span class="skill-node-label">${anchor.elo}</span>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="skill-meter-box">
+      <div class="skill-header">
+        <span class="skill-header-title">${escapeHtml(headerLabel)}</span>
+        <div class="skill-header-badges">
+          <span class="skill-tier-badge">${info.emoji} ${info.elo} · ${escapeHtml(info.title)}</span>
+          ${trendHtml}
+        </div>
+      </div>
+      <div class="skill-meter">
+        <div class="skill-track-wrap">
+          <div class="skill-track">
+            <div class="skill-fill" style="width:${pct.toFixed(1)}%"></div>
+          </div>
+          <div class="skill-thumb" style="left:${pct.toFixed(1)}%"></div>
+        </div>
+        <div class="skill-nodes">${nodesHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// SINGLEPLAYER SETUP SCREEN
+// ============================================================================
+
+function renderSingleplayerSetup() {
+  const cfg = appState.spConfig;
+  appState.spSkill = loadAdaptiveSkillState();
+
+  // Player count stepper
+  $('sp-players-val').textContent = String(cfg.playerCount);
+  $('sp-players-dec').disabled = cfg.playerCount <= 2;
+  $('sp-players-inc').disabled = cfg.playerCount >= 8;
+
+  // Game end presets & custom steppers
+  $('sp-preset-quick').classList.toggle('active', cfg.endPreset === 'quick');
+  $('sp-preset-classic').classList.toggle('active', cfg.endPreset === 'classic');
+  $('sp-preset-custom').classList.toggle('active', cfg.endPreset === 'custom');
+  $('sp-custom-end-wrap').classList.toggle('hidden', cfg.endPreset !== 'custom');
+
+  $('sp-end-points').classList.toggle('active', cfg.endMode === 'points');
+  $('sp-end-rounds').classList.toggle('active', cfg.endMode === 'rounds');
+  $('sp-points-control').classList.toggle('hidden', cfg.endMode !== 'points');
+  $('sp-rounds-control').classList.toggle('hidden', cfg.endMode !== 'rounds');
+
+  $('sp-points-val').textContent = `${cfg.targetPoints} Pkt.`;
+  $('sp-points-dec').disabled = cfg.targetPoints <= 50;
+  $('sp-points-inc').disabled = cfg.targetPoints >= 200;
+
+  $('sp-rounds-val').textContent = cfg.targetRounds === 1 ? '1 Runde' : `${cfg.targetRounds} Runden`;
+  $('sp-rounds-dec').disabled = cfg.targetRounds <= 1;
+  $('sp-rounds-inc').disabled = cfg.targetRounds >= 15;
+
+  $('sp-end-summary').textContent =
+    cfg.endMode === 'points'
+      ? `Bis ${cfg.targetPoints} Pkt.`
+      : `${cfg.targetRounds} ${cfg.targetRounds === 1 ? 'Runde' : 'Runden'}`;
+
+  // Adaptive vs Manual toggle
+  $('sp-mode-adaptive').classList.toggle('active', cfg.adaptive);
+  $('sp-mode-manual').classList.toggle('active', !cfg.adaptive);
+  $('sp-adaptive-card').classList.toggle('hidden', !cfg.adaptive);
+  $('sp-manual-bots').classList.toggle('hidden', cfg.adaptive);
+
+  // Adaptive clean summary
+  const rank = getEloRankInfo(appState.spSkill.elo);
+  $('sp-adaptive-emoji').textContent = rank.emoji;
+  $('sp-adaptive-rank-line').textContent = `${rank.elo} · ${rank.title}`;
+
+  // Manual preset buttons & Godmode pill
+  const botCount = cfg.playerCount - 1;
+  const activeDiffs = cfg.botDifficulties.slice(0, botCount);
+  const allSame = activeDiffs.every((d) => d === activeDiffs[0]);
+  const allGodmode = allSame && activeDiffs[0] === 'expert';
+  const uniformElo = allSame && !allGodmode ? difficultyToElo(activeDiffs[0]) : null;
+
+  document.querySelectorAll('[data-sp-elo]').forEach((btn) => {
+    const val = Number(btn.dataset.spElo);
+    btn.classList.toggle('active', uniformElo === val);
+  });
+  $('btn-sp-all-godmode').classList.toggle('active', allGodmode);
+
+  // Fine-tuning disclosure (Elo slider + per-bot selects)
+  const masterElo = uniformElo ?? cfg.masterElo;
+  $('sp-master-elo-range').value = String(masterElo);
+  const masterInfo = getEloRankInfo(masterElo);
+  $('sp-master-elo-badge').textContent = allGodmode
+    ? '👑 Godmode (1570)'
+    : `${masterInfo.emoji} ${masterInfo.elo} · ${masterInfo.shortLabel}`;
+
+  $('sp-bots-summary-hint').textContent = allGodmode
+    ? 'Alle Godmode'
+    : allSame
+      ? `${masterInfo.elo} · Alle gleich`
+      : 'Gemischt';
+
+  const list = $('sp-bots-list');
+  list.innerHTML = '';
+  for (let i = 0; i < botCount; i++) {
+    const curDiff = normalizeDifficultyTag(cfg.botDifficulties[i] || 'medium');
+    const row = document.createElement('div');
+    row.className = 'bot-fine-row';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'bot-slot-name';
+    nameSpan.textContent = `${BOT_NAMES[i] || `Bot ${i + 1}`}`;
+
+    const sel = document.createElement('select');
+    sel.className = 'compact-select';
+    sel.setAttribute('aria-label', `Stärke für ${nameSpan.textContent}`);
+
+    // Include unified 5 tiers, plus custom elo option if slider set a custom value
+    const curElo = curDiff === 'expert' ? ELO_GODMODE : difficultyToElo(curDiff);
+    const hasExactPreset = UNIFIED_BOT_TIERS.some((t) =>
+      t.tag === 'expert' ? curDiff === 'expert' : curDiff !== 'expert' && t.elo === curElo
+    );
+    if (!hasExactPreset) {
+      const opt = document.createElement('option');
+      opt.value = `elo:${curElo}`;
+      opt.textContent = formatBotShortLabel(curDiff);
+      opt.selected = true;
+      sel.appendChild(opt);
+    }
+    for (const tier of UNIFIED_BOT_TIERS) {
+      const opt = document.createElement('option');
+      opt.value = tier.tag === 'expert' ? 'expert' : `elo:${tier.elo}`;
+      opt.textContent = `${tier.emoji} ${tier.label} (${tier.elo})`;
+      if (hasExactPreset && (tier.tag === 'expert' ? curDiff === 'expert' : curDiff !== 'expert' && tier.elo === curElo)) {
+        opt.selected = true;
+      }
+      sel.appendChild(opt);
+    }
+
+    sel.addEventListener('change', () => {
+      cfg.botDifficulties[i] = sel.value;
+      persistSpConfig();
+      renderSingleplayerSetup();
+    });
+
+    row.appendChild(nameSpan);
+    row.appendChild(sel);
+    list.appendChild(row);
+  }
+}
+
+function setAllSpBots(diffTag) {
+  const cfg = appState.spConfig;
+  const norm = normalizeDifficultyTag(diffTag);
+  cfg.masterGodmode = norm === 'expert';
+  if (norm !== 'expert') {
+    cfg.masterElo = difficultyToElo(norm);
+  }
+  for (let i = 0; i < 7; i++) {
+    cfg.botDifficulties[i] = norm;
+  }
+  persistSpConfig();
+  renderSingleplayerSetup();
+}
+
+// ============================================================================
+// SINGLEPLAYER ENGINE + SAVE / RESUME
+// ============================================================================
+
+function startSingleplayerGame() {
+  stopSingleplayerTimers();
+  clearDeferredBannerTimer();
+  clearSavedSingleplayerGame();
+
+  const cfg = appState.spConfig;
+  const myName = getEffectiveName();
+  const players = [{ id: 'me', name: myName, isBot: false, botDifficulty: 'medium' }];
+  const curElo = loadAdaptiveSkillState().elo;
+
+  for (let i = 0; i < cfg.playerCount - 1; i++) {
+    const botDiff = cfg.adaptive
+      ? `adaptive:${curElo}`
+      : normalizeDifficultyTag(cfg.botDifficulties[i] || 'medium');
+    players.push({
+      id: `bot_${i + 1}`,
+      name: BOT_NAMES[i] || `Bot ${i + 1}`,
+      isBot: true,
+      botDifficulty: botDiff,
+    });
+  }
+
+  appState.mode = 'single';
+  appState.spRecordedRound = 0;
+  appState.spRecordedGame = false;
+  appState.prevRenderedGame = null;
+  appState.prevMyBoardSnap = null;
+  appState.shownSummaryKey = null;
+  appState.lastFinalRoundShownKey = null;
+  appState.spLastSkillChange = null;
+
+  appState.spRawState = createGameState(players, {
+    endMode: cfg.endMode,
+    targetPoints: cfg.targetPoints,
+    targetRounds: cfg.targetRounds,
+  });
+
+  setView('game');
+  syncSingleplayerView();
+  scheduleSingleplayerBots();
+}
+
+function resumeSavedSingleplayerGame() {
+  const saved = loadSavedSingleplayerGame();
+  if (!saved || !saved.state) {
+    showToast('Keine gespeicherte Partie gefunden.');
+    refreshHomeIdentityAndBanners();
+    return;
+  }
+  stopSingleplayerTimers();
+  clearDeferredBannerTimer();
+  clearSavedSingleplayerGame();
+
+  appState.mode = 'single';
+  appState.spRawState = saved.state;
+  appState.spRecordedRound = saved.recordedRound || 0;
+  appState.spRecordedGame = false;
+  appState.prevRenderedGame = null;
+  appState.prevMyBoardSnap = null;
+  appState.shownSummaryKey = null;
+  appState.lastFinalRoundShownKey = null;
+  appState.spLastSkillChange = null;
+
+  setView('game');
+  syncSingleplayerView();
+  scheduleSingleplayerBots();
+  showToast('Gespeicherte Partie fortgesetzt.');
+}
+
+function stopSingleplayerTimers() {
+  if (appState.spBotTimer) {
+    clearTimeout(appState.spBotTimer);
+    appState.spBotTimer = null;
+  }
+}
+
+function clearDeferredBannerTimer() {
+  if (appState.deferredBannerTimer) {
+    clearTimeout(appState.deferredBannerTimer);
+    appState.deferredBannerTimer = null;
+  }
+  appState.deferredBannerState = null;
+}
+
+function handleSingleplayerAction(action) {
+  if (!appState.spRawState) return;
+  clearDeferredBannerTimer();
+  const result = applyAction(appState.spRawState, 'me', action);
+  if (!result.ok) {
+    showToast(result.error);
+    return;
+  }
+
+  processActionFeedback(result.events, true);
+  syncSingleplayerView();
+  scheduleSingleplayerBots();
+}
+
+function scheduleSingleplayerBots() {
+  stopSingleplayerTimers();
+  const st = appState.spRawState;
+  if (!st || appState.mode !== 'single') return;
+  if (st.phase === PHASES.ROUND_OVER || st.phase === PHASES.GAME_OVER) return;
+
+  if (st.phase === PHASES.SETUP_FLIP) {
+    const pendingBot = st.players.find((p) => p.isBot && p.setupFlipsDone < 2);
+    if (pendingBot) {
+      appState.spBotTimer = setTimeout(() => {
+        appState.spBotTimer = null;
+        if (!appState.spRawState || appState.spRawState.phase !== PHASES.SETUP_FLIP) return;
+        const act = chooseBotAction(appState.spRawState, pendingBot.id, pendingBot.botDifficulty);
+        if (act) {
+          const res = applyAction(appState.spRawState, pendingBot.id, act);
+          if (res.ok) processActionFeedback(res.events, false);
+          syncSingleplayerView();
+          scheduleSingleplayerBots();
+        }
+      }, 420);
+    }
+    return;
+  }
+
+  const active = st.players[st.activePlayerIndex];
+  if (active && active.isBot) {
+    const stepDelay =
+      st.phase === PHASES.DECIDE_DRAWN || st.phase === PHASES.PLACE_DISCARD
+        ? 1020
+        : 640;
+    appState.spBotTimer = setTimeout(() => {
+      appState.spBotTimer = null;
+      if (!appState.spRawState) return;
+      const cur = appState.spRawState.players[appState.spRawState.activePlayerIndex];
+      if (!cur || !cur.isBot) return;
+      const act = chooseBotAction(appState.spRawState, cur.id, cur.botDifficulty);
+      if (act) {
+        const res = applyAction(appState.spRawState, cur.id, act);
+        if (res.ok) processActionFeedback(res.events, false);
+        syncSingleplayerView();
+        scheduleSingleplayerBots();
+      }
+    }, stepDelay);
+  }
+}
+
+function syncSingleplayerView() {
+  const sanitized = sanitizeStateForPlayer(appState.spRawState, 'me');
+  appState.currentViewState = sanitized;
+
+  if (
+    (sanitized.phase === PHASES.ROUND_OVER || sanitized.phase === PHASES.GAME_OVER) &&
+    appState.spRecordedRound < sanitized.roundNumber
+  ) {
+    appState.spRecordedRound = sanitized.roundNumber;
+    const me = sanitized.players.find((p) => p.id === 'me');
+    if (me && typeof me.lastRoundScore === 'number') {
+      recordSingleplayerRound(me.lastRoundScore);
+    }
+  }
+  if (sanitized.phase === PHASES.GAME_OVER && !appState.spRecordedGame) {
+    appState.spRecordedGame = true;
+    clearSavedSingleplayerGame();
+    const me = sanitized.players.find((p) => p.id === 'me');
+    if (me) {
+      recordSingleplayerGame(me.totalScore, sanitized.winners.includes('me'));
+
+      const oppPlayers = appState.spRawState.players.filter((p) => p.id !== 'me');
+      const oppScores = oppPlayers.map((p) => p.totalScore);
+      const oppDiffs = oppPlayers.map((p) => p.botDifficulty);
+
+      const curEloState = loadAdaptiveSkillState();
+      const change = updatePairwiseElo(curEloState.elo, {
+        myScore: me.totalScore,
+        opponentScores: oppScores,
+        totalPlayers: sanitized.players.length,
+        opponentDifficulties: oppDiffs,
+        gamesPlayed: curEloState.gamesRated,
+      });
+      appState.spSkill = saveAdaptiveSkillState({
+        elo: change.nextElo,
+        gamesRated: curEloState.gamesRated + 1,
+      });
+      appState.spLastSkillChange = change;
+    }
+  }
+
+  renderGameTable(sanitized, null);
+}
+
+// ============================================================================
+// MULTIPLAYER API, 5-BOX ROOM CODE, QR MODAL & WEBSOCKET
+// ============================================================================
+
+function getRoomCodeFromBoxes() {
+  return Array.from(document.querySelectorAll('.code-char-box'))
+    .map((el) => el.value.trim().toUpperCase())
+    .join('');
+}
+
+function fillRoomCodeBoxes(rawText) {
+  let clean = String(rawText || '').trim();
+  // Support pasting full invite URLs like https://.../?room=ABCDE
+  const urlMatch = clean.match(/[?&]room=([A-Za-z0-9]{4,6})/i);
+  if (urlMatch) {
+    clean = urlMatch[1];
+  }
+  const chars = clean.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+  const boxes = Array.from(document.querySelectorAll('.code-char-box'));
+  boxes.forEach((box, idx) => {
+    box.value = chars[idx] || '';
+    box.classList.toggle('filled', Boolean(box.value));
+  });
+  const focusIdx = Math.min(chars.length, boxes.length - 1);
+  if (boxes[focusIdx]) boxes[focusIdx].focus();
+  return chars;
+}
+
+function setupRoomCodeBoxes() {
+  const boxes = Array.from(document.querySelectorAll('.code-char-box'));
+  boxes.forEach((box, idx) => {
+    box.addEventListener('input', () => {
+      const val = box.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (val.length > 1) {
+        fillRoomCodeBoxes(val);
+        return;
+      }
+      box.value = val;
+      box.classList.toggle('filled', Boolean(val));
+      if (val && idx < boxes.length - 1) {
+        boxes[idx + 1].focus();
+      }
+    });
+
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !box.value && idx > 0) {
+        boxes[idx - 1].value = '';
+        boxes[idx - 1].classList.remove('filled');
+        boxes[idx - 1].focus();
+      } else if (e.key === 'ArrowLeft' && idx > 0) {
+        boxes[idx - 1].focus();
+      } else if (e.key === 'ArrowRight' && idx < boxes.length - 1) {
+        boxes[idx + 1].focus();
+      } else if (e.key === 'Enter') {
+        joinOnlineRoom(getRoomCodeFromBoxes());
+      }
+    });
+
+    box.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData('text') || '';
+      fillRoomCodeBoxes(text);
+    });
+
+    box.addEventListener('focus', () => {
+      box.select();
+    });
+  });
+}
+
+async function initSessionFromServer() {
+  if (!navigator.onLine) {
+    updateOnlineIndicator();
+    return;
+  }
+  try {
+    const res = await fetch('/api/session', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!appState.playerName && data.name && data.name !== 'Spieler') {
+      appState.playerName = data.name;
+      localStorage.setItem(NAME_KEY, data.name);
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = (params.get('room') || '').trim().toUpperCase();
+    if (inviteCode && inviteCode.length >= 4) {
+      window.history.replaceState({}, '', '/');
+      if (data.activeRoomCode === inviteCode) {
+        connectToRoom(inviteCode);
+      } else {
+        setView('online', { recordPrev: false });
+        fillRoomCodeBoxes(inviteCode);
+        await joinOnlineRoom(inviteCode);
+      }
+      return;
+    }
+
+    if (data.activeRoomCode) {
+      appState.activeRoomFromSession = data.activeRoomCode;
+      connectToRoom(data.activeRoomCode);
+    }
+    refreshHomeIdentityAndBanners();
+  } catch {
+    updateOnlineIndicator();
+  }
+}
+
+function updateOnlineIndicator() {
+  const pill = $('online-status-pill');
+  if (!pill) return;
+  if (navigator.onLine) {
+    pill.textContent = 'Online';
+    pill.classList.remove('offline');
+  } else {
+    pill.textContent = 'Offline';
+    pill.classList.add('offline');
+  }
+}
+
+async function createOnlineRoom() {
+  if (!navigator.onLine) {
+    showToast('Multiplayer erfordert eine Internetverbindung.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ name: getEffectiveName() }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'Raum konnte nicht erstellt werden.');
+      return;
+    }
+    connectToRoom(data.roomCode);
+  } catch {
+    showToast('Server nicht erreichbar.');
+  }
+}
+
+async function joinOnlineRoom(rawCode) {
+  if (!navigator.onLine) {
+    showToast('Multiplayer erfordert eine Internetverbindung.');
+    return;
+  }
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (code.length < 4) {
+    showToast('Bitte gib den 5-stelligen Raumcode ein.');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/rooms/${encodeURIComponent(code)}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ name: getEffectiveName() }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'Beitritt fehlgeschlagen.');
+      return;
+    }
+    connectToRoom(data.roomCode);
+  } catch {
+    showToast('Server nicht erreichbar.');
+  }
+}
+
+function connectToRoom(roomCode) {
+  stopSingleplayerTimers();
+  clearDeferredBannerTimer();
+  disconnectRoomSocket(false);
+
+  appState.mode = 'multi';
+  appState.mpRoomCode = roomCode;
+  appState.activeRoomFromSession = roomCode;
+  appState.mpIntentionalLeave = false;
+  appState.mpReconnectAttempt = 0;
+  appState.prevRenderedGame = null;
+  appState.prevMyBoardSnap = null;
+  appState.shownSummaryKey = null;
+  appState.lastFinalRoundShownKey = null;
+
+  openRoomWebSocket(roomCode);
+}
+
+function openRoomWebSocket(roomCode) {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(roomCode)}`;
+
+  const ws = new WebSocket(wsUrl);
+  appState.mpWs = ws;
+
+  ws.addEventListener('open', () => {
+    appState.mpReconnectAttempt = 0;
+    startMultiplayerTick();
+  });
+
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'error') {
+      showToast(msg.message || 'Fehler im Raum.');
+      if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'NOT_IN_ROOM') {
+        appState.mpIntentionalLeave = true;
+        appState.activeRoomFromSession = null;
+        disconnectRoomSocket(false);
+        setView('home', { recordPrev: false });
+      }
+      return;
+    }
+
+    if (msg.type === 'room_state') {
+      handleMultiplayerRoomState(msg);
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (appState.mpWs !== ws) return;
+    appState.mpWs = null;
+    if (appState.mpIntentionalLeave) return;
+
+    const delay = Math.min(4000, 600 + appState.mpReconnectAttempt * 600);
+    appState.mpReconnectAttempt++;
+    showToast('Verbindung unterbrochen – verbinde neu ...', 2000);
+    clearTimeout(appState.mpReconnectTimer);
+    appState.mpReconnectTimer = setTimeout(() => {
+      if (!appState.mpIntentionalLeave && appState.mpRoomCode) {
+        openRoomWebSocket(appState.mpRoomCode);
+      }
+    }, delay);
+  });
+}
+
+function disconnectRoomSocket(sendLeave = true) {
+  clearTimeout(appState.mpReconnectTimer);
+  appState.mpReconnectTimer = null;
+  if (appState.mpTickInterval) {
+    clearInterval(appState.mpTickInterval);
+    appState.mpTickInterval = null;
+  }
+  if (appState.mpWs) {
+    const ws = appState.mpWs;
+    appState.mpWs = null;
+    if (sendLeave && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'leave_room' }));
+      } catch {}
+    }
+    try {
+      ws.close(1000, 'Client verlassen');
+    } catch {}
+  }
+}
+
+function sendMpMessage(payload) {
+  if (appState.mpWs && appState.mpWs.readyState === WebSocket.OPEN) {
+    appState.mpWs.send(JSON.stringify(payload));
+  } else {
+    showToast('Verbindung wird wiederhergestellt ...');
+  }
+}
+
+function startMultiplayerTick() {
+  if (appState.mpTickInterval) clearInterval(appState.mpTickInterval);
+  appState.mpTickInterval = setInterval(() => {
+    if (!appState.mpRoom) return;
+    if (appState.view === 'lobby') {
+      renderLobby(appState.mpRoom);
+    } else if (appState.view === 'game' && appState.mpRoom.game) {
+      updateMultiplayerCountdowns(appState.mpRoom);
+    }
+  }, 1000);
+}
+
+function nowServer() {
+  return Date.now() + appState.mpServerOffsetMs;
+}
+
+function handleMultiplayerRoomState(roomMsg) {
+  if (typeof roomMsg.serverTime === 'number') {
+    appState.mpServerOffsetMs = roomMsg.serverTime - Date.now();
+  }
+  const prevGame = appState.mpRoom?.game || null;
+  appState.mpRoom = roomMsg;
+  appState.mpRoomCode = roomMsg.roomCode;
+  appState.activeRoomFromSession = roomMsg.roomCode;
+
+  if (roomMsg.notice) {
+    showToast(roomMsg.notice, 3000);
+  }
+
+  if (roomMsg.status === 'lobby') {
+    closeModal('modal-summary');
+    closeModal('modal-scoreboard');
+    closeModal('modal-opponent');
+    appState.prevRenderedGame = null;
+    appState.prevMyBoardSnap = null;
+    appState.shownSummaryKey = null;
+    appState.lastFinalRoundShownKey = null;
+    if (appState.view !== 'lobby' && appState.view !== 'rules' && appState.view !== 'stats') {
+      setView('lobby', { recordPrev: false });
+    }
+    renderLobby(roomMsg);
+    return;
+  }
+
+  if (roomMsg.status === 'playing' && roomMsg.game) {
+    closeModal('modal-qr');
+    if (appState.view !== 'game' && appState.view !== 'rules' && appState.view !== 'stats') {
+      setView('game', { recordPrev: false });
+    }
+    if (prevGame && roomMsg.game.lastEvent && roomMsg.game.turnCounter !== prevGame.turnCounter) {
+      const ev = roomMsg.game.lastEvent;
+      if (ev.type === 'swapped_card') sound.playSwap();
+      else if (ev.type === 'flipped_card' || ev.type === 'setup_flipped') sound.playFlip();
+      else if (ev.type === 'drew_deck' || ev.type === 'drew_discard') sound.playTap();
+    }
+    if (prevGame && roomMsg.game.phase !== prevGame.phase) {
+      if (roomMsg.game.phase === PHASES.ROUND_OVER) sound.playRoundOver();
+      if (roomMsg.game.phase === PHASES.GAME_OVER) sound.playWin();
+    }
+    appState.currentViewState = roomMsg.game;
+    renderGameTable(roomMsg.game, roomMsg);
+  }
+}
+
+// ============================================================================
+// LOBBY RENDERING (Clean room code, explicit + Bot rows, presets & advanced)
+// ============================================================================
+
+function getLobbyInviteUrl() {
+  const code = appState.mpRoomCode || '';
+  return `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+}
+
+function renderLobby(room) {
+  const isHost = room.isHost;
+  const s = room.settings;
+  const lobby = room.lobby;
+
+  $('lobby-room-code').textContent = room.roomCode;
+  $('lobby-slot-summary').textContent = `${lobby.totalPlayers} / ${lobby.maxPlayers || 8}`;
+  $('lobby-host-badge').textContent = isHost ? 'Host' : 'Nur Host';
+
+  const addBotBtn = $('btn-lobby-add-bot');
+  addBotBtn.classList.toggle('hidden', !isHost);
+  addBotBtn.disabled = !isHost || !lobby.canAddBot;
+
+  // Compact Player & Explicit Bot Slots
+  const list = $('lobby-slots-list');
+  list.innerHTML = '';
+  for (const slot of lobby.slots) {
+    const row = document.createElement('div');
+    row.className = 'lobby-slot-row';
+
+    if (slot.type === 'human') {
+      const initial = (slot.name || 'S').trim().charAt(0).toUpperCase();
+      const isMe = slot.playerId === room.myPlayerId;
+      let pillHtml = '<span class="role-pill">Bereit</span>';
+      if (slot.isHost) {
+        pillHtml = '<span class="role-pill host">Host</span>';
+      } else if (!slot.connected && slot.rejoinDeadline) {
+        const secs = Math.max(0, Math.ceil((slot.rejoinDeadline - nowServer()) / 1000));
+        pillHtml = `<span class="role-pill rejoin">Reconnect ${secs}s</span>`;
+      }
+      row.innerHTML = `
+        <div class="lobby-slot-left">
+          <span class="slot-avatar">${escapeHtml(initial)}</span>
+          <span class="lobby-slot-name">${formatPlayerNameWithSelf(slot.name, isMe)}</span>
+        </div>
+        <div class="lobby-slot-right">${pillHtml}</div>
+      `;
+    } else {
+      const left = document.createElement('div');
+      left.className = 'lobby-slot-left';
+      left.innerHTML = `
+        <span class="slot-avatar bot-avatar">🤖</span>
+        <span class="lobby-slot-name">${escapeHtml(slot.name)}</span>
+      `;
+
+      const right = document.createElement('div');
+      right.className = 'lobby-slot-right';
+
+      const tier = mapDifficultyToUnifiedTier(slot.difficulty);
+      if (isHost) {
+        const sel = document.createElement('select');
+        sel.className = 'compact-select';
+        sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
+        for (const t of UNIFIED_BOT_TIERS) {
+          const opt = document.createElement('option');
+          opt.value = t.tag;
+          opt.textContent = `${t.emoji} ${t.label}`;
+          if (t.tag === tier.tag) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', () => {
+          const diffs = [...(s.botSlotDifficulties || [])];
+          diffs[slot.botSlotIndex] = sel.value;
+          sendMpMessage({
+            type: 'update_settings',
+            settings: { botCount: lobby.botCount, botSlotDifficulties: diffs },
+          });
+        });
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'bot-remove-btn';
+        rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
+        rmBtn.textContent = '✕';
+        rmBtn.addEventListener('click', () => {
+          const diffs = [...(s.botSlotDifficulties || [])];
+          diffs.splice(slot.botSlotIndex, 1);
+          sendMpMessage({
+            type: 'update_settings',
+            settings: { botCount: Math.max(0, lobby.botCount - 1), botSlotDifficulties: diffs },
+          });
+        });
+
+        right.appendChild(sel);
+        right.appendChild(rmBtn);
+      } else {
+        right.innerHTML = `<span class="role-pill">${tier.emoji} ${tier.label}</span>`;
+      }
+
+      row.appendChild(left);
+      row.appendChild(right);
+    }
+
+    list.appendChild(row);
+  }
+
+  // Rule Presets (Quick 50 / Classic 100 / Custom)
+  const isQuick = s.endMode === 'points' && s.targetPoints === 50;
+  const isClassic = s.endMode === 'points' && s.targetPoints === 100;
+  const isCustom = !isQuick && !isClassic;
+
+  const mpQuick = $('mp-preset-quick');
+  const mpClassic = $('mp-preset-classic');
+  const mpCustom = $('mp-preset-custom');
+  mpQuick.classList.toggle('active', isQuick);
+  mpClassic.classList.toggle('active', isClassic);
+  mpCustom.classList.toggle('active', isCustom || $('mp-custom-end-wrap').dataset.forceOpen === '1');
+  mpQuick.disabled = !isHost;
+  mpClassic.disabled = !isHost;
+  mpCustom.disabled = !isHost;
+
+  const showCustom = isCustom || $('mp-custom-end-wrap').dataset.forceOpen === '1';
+  $('mp-custom-end-wrap').classList.toggle('hidden', !showCustom);
+
+  $('mp-end-points').classList.toggle('active', s.endMode === 'points');
+  $('mp-end-rounds').classList.toggle('active', s.endMode === 'rounds');
+  $('mp-end-points').disabled = !isHost;
+  $('mp-end-rounds').disabled = !isHost;
+
+  $('mp-points-control').classList.toggle('hidden', s.endMode !== 'points');
+  $('mp-rounds-control').classList.toggle('hidden', s.endMode !== 'rounds');
+  $('mp-points-val').textContent = `${s.targetPoints} Pkt.`;
+  $('mp-points-dec').disabled = !isHost || s.targetPoints <= 50;
+  $('mp-points-inc').disabled = !isHost || s.targetPoints >= 200;
+
+  $('mp-rounds-val').textContent = s.targetRounds === 1 ? '1 Runde' : `${s.targetRounds} Runden`;
+  $('mp-rounds-dec').disabled = !isHost || s.targetRounds <= 1;
+  $('mp-rounds-inc').disabled = !isHost || s.targetRounds >= 15;
+
+  // Advanced Room Rules (Turn Timer + Unified Disconnect Replacement Bot)
+  const timerLabel = s.turnTimerSeconds > 0 ? `${s.turnTimerSeconds}s` : 'Aus';
+  $('mp-timer-val').textContent = timerLabel;
+  document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.timer) === s.turnTimerSeconds);
+    btn.disabled = !isHost;
+  });
+
+  const repTier = mapDifficultyToUnifiedTier(s.replacementBotDifficulty);
+  document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.rep === repTier.tag);
+    btn.disabled = !isHost;
+  });
+  $('lobby-adv-summary').textContent = `Timer ${timerLabel} · ${repTier.label}-Bot`;
+
+  // Start button & status hint
+  const startBtn = $('btn-mp-start');
+  const hint = $('lobby-start-hint');
+  if (isHost) {
+    startBtn.disabled = !lobby.canStart;
+    startBtn.textContent = lobby.canStart ? 'Spiel starten' : 'Warte auf Mitspieler ...';
+    hint.textContent = lobby.canStart
+      ? `${lobby.humanCount} Spieler + ${lobby.botCount} Bots — bereit zum Start.`
+      : 'Mindestens 1 weiterer Mitspieler muss beigetreten sein.';
+  } else {
+    startBtn.disabled = true;
+    startBtn.textContent = 'Host startet das Spiel ...';
+    hint.textContent = `${lobby.humanCount} Spieler im Raum — warte auf den Host.`;
+  }
+}
+
+// ============================================================================
+// GAME TABLE RENDERING (Overlap-free, crisp animations, synchronized banner!)
+// ============================================================================
+
+const tableAnimResolver = {
+  getDeckEl: () => document.querySelector('#pile-deck .pile-card'),
+  getDiscardEl: () =>
+    document.querySelector('#discard-card-mount .skyjo-card') ||
+    document.querySelector('#discard-card-mount .pile-empty-slot'),
+  getSpotlightCardEl: () => $('drawn-card-mount'),
+  getCellEl: (playerId, cellIndex) => {
+    const myId = appState.mode === 'multi' ? appState.mpRoom?.myPlayerId : 'me';
+    if (playerId === myId) {
+      return document.querySelector(`#my-board-grid .card-slot[data-cell="${cellIndex}"]`);
+    }
+    return document.querySelector(
+      `.opp-card[data-opp-id="${CSS.escape(playerId)}"] .mini-cell[data-cell="${cellIndex}"]`
+    );
+  },
+};
+
+function renderGameTable(game, mpRoom) {
+  const myId = appState.mode === 'multi' ? mpRoom?.myPlayerId : 'me';
+  const me = game.players.find((p) => p.id === myId) || game.players[0];
+  const isMyTurn =
+    game.phase !== PHASES.SETUP_FLIP &&
+    game.phase !== PHASES.ROUND_OVER &&
+    game.phase !== PHASES.GAME_OVER &&
+    game.activePlayerId === me.id;
+
+  const prevGame = appState.prevRenderedGame;
+  const prevRects = prevGame ? captureTableSnapshotRects(tableAnimResolver) : null;
+
+  // Detect opponent -> my turn handoff so the banner waits until the opponent's flying card lands!
+  const handedToMe = Boolean(
+    prevGame &&
+    prevGame.roundNumber === game.roundNumber &&
+    prevGame.phase !== PHASES.SETUP_FLIP &&
+    prevGame.activePlayerId !== me.id &&
+    isMyTurn &&
+    game.phase === PHASES.CHOOSE_DRAW
+  );
+
+  // Top round pill
+  const goalText =
+    game.settings.endMode === 'points'
+      ? `Ziel ${game.settings.targetPoints}`
+      : `von ${game.settings.targetRounds}`;
+  $('game-round-pill').textContent = `Runde ${game.roundNumber} · ${goalText}`;
+
+  // Opponents strip
+  renderOpponents(game, me.id, mpRoom);
+
+  // Render piles & my board immediately so animation target rects exist in the DOM
+  renderPilesStage(game, handedToMe ? false : isMyTurn);
+  renderMyBoard(me, game, isMyTurn);
+
+  // Trigger 60fps card animations & measure exact animation flight duration
+  let animDurationMs = 0;
+  if (prevGame) {
+    animDurationMs = animateGameTransition(prevGame, game, prevRects, tableAnimResolver) || 0;
+  }
+
+  // Synchronized banner update: if an opponent's card is still mid-flight into the discard pile,
+  // hold the previous calm status until it lands before flashing 'Du bist dran'!
+  clearDeferredBannerTimer();
+  if (handedToMe && animDurationMs > 0) {
+    const holdMs = Math.min(370, Math.max(220, animDurationMs - 20));
+    renderTurnBanner(prevGame, me, false, mpRoom, { finishingOpponentName: getPlayerNameById(prevGame, prevGame.activePlayerId) });
+    appState.deferredBannerTimer = setTimeout(() => {
+      appState.deferredBannerTimer = null;
+      if (appState.currentViewState === game && appState.view === 'game') {
+        renderTurnBanner(game, me, isMyTurn, mpRoom);
+        renderPilesStage(game, isMyTurn);
+      }
+    }, holdMs);
+  } else {
+    renderTurnBanner(game, me, isMyTurn, mpRoom);
+  }
+
+  // Dramatic center flash banner when anyone triggers the final round
+  if (game.roundEnderId !== null && game.phase !== PHASES.ROUND_OVER && game.phase !== PHASES.GAME_OVER) {
+    const finalKey = `${game.roundNumber}:${game.roundEnderId}`;
+    if (appState.lastFinalRoundShownKey !== finalKey) {
+      appState.lastFinalRoundShownKey = finalKey;
+      const ender = game.players.find((p) => p.id === game.roundEnderId);
+      if (ender) {
+        showFinalRoundBanner({
+          enderName: ender.name,
+          enderScore: ender.visibleScore,
+          isMe: ender.id === me.id,
+        });
+      }
+    }
+  }
+
+  appState.prevRenderedGame = game;
+
+  // My bar stats
+  $('my-name-label').innerHTML = formatPlayerNameWithSelf(me.name, true);
+  $('my-visible-score').textContent = String(me.visibleScore);
+  $('my-total-score').textContent = String(me.totalScore);
+
+  const badge = $('my-status-badge');
+  const myMeta = mpRoom?.playerMeta?.[me.id];
+  badge.classList.remove('ender-badge');
+  if (myMeta && myMeta.botTakeover) {
+    badge.textContent = 'Bot aktiv';
+    badge.classList.remove('hidden');
+  } else if (game.roundEnderId === me.id) {
+    badge.textContent = '🏁 BEENDET';
+    badge.classList.add('ender-badge');
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+
+  // Update zoomed opponent modal if open
+  if (!$('modal-opponent').classList.contains('hidden') && appState.zoomedOpponentId) {
+    const zoomed = game.players.find((p) => p.id === appState.zoomedOpponentId);
+    if (zoomed) renderOpponentZoomModal(zoomed, mpRoom);
+  }
+
+  // Round over / Game over summary modal
+  if (game.phase === PHASES.ROUND_OVER || game.phase === PHASES.GAME_OVER) {
+    const key = `${game.phase}:${game.roundNumber}`;
+    if (appState.shownSummaryKey !== key) {
+      appState.shownSummaryKey = key;
+      renderSummaryModal(game, mpRoom, me.id);
+      openModal('modal-summary');
+    } else if (appState.mode === 'multi' && !$('modal-summary').classList.contains('hidden')) {
+      renderSummaryModal(game, mpRoom, me.id);
+    }
+  } else {
+    closeModal('modal-summary');
+    appState.shownSummaryKey = null;
+  }
+}
+
+function getPlayerNameById(game, id) {
+  return game?.players?.find((p) => p.id === id)?.name || 'Mitspieler';
+}
+
+function renderOpponents(game, myId, mpRoom) {
+  const strip = $('opponents-strip');
+  const myIdx = game.players.findIndex((p) => p.id === myId);
+  const opponents = [];
+  for (let offset = 1; offset < game.players.length; offset++) {
+    opponents.push(game.players[(myIdx + offset) % game.players.length]);
+  }
+
+  strip.innerHTML = '';
+
+  for (const opp of opponents) {
+    const isActive =
+      game.phase !== PHASES.SETUP_FLIP &&
+      game.phase !== PHASES.ROUND_OVER &&
+      game.phase !== PHASES.GAME_OVER &&
+      game.activePlayerId === opp.id;
+    const isEnder = game.roundEnderId === opp.id;
+
+    const meta = mpRoom?.playerMeta?.[opp.id];
+    const isRejoining = meta && !meta.connected && meta.rejoinDeadline;
+    const isBotTakeover = meta && meta.botTakeover;
+
+    const card = document.createElement('div');
+    card.className = `opp-card${isActive ? ' active-turn' : ''}${isEnder ? ' round-ender' : ''}${isRejoining ? ' disconnected' : ''}`;
+    card.dataset.oppId = opp.id;
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+
+    let statusHtml = '';
+    if (isRejoining) {
+      const secs = Math.max(0, Math.ceil((meta.rejoinDeadline - nowServer()) / 1000));
+      statusHtml = `<div class="opp-status-line">Reconnect: ${secs}s</div>`;
+    } else if (isBotTakeover) {
+      statusHtml = `<div class="opp-status-line">Bot-Übernahme</div>`;
+    } else if (game.phase === PHASES.SETUP_FLIP && opp.setupFlipsDone < 2) {
+      statusHtml = `<div class="opp-status-line">Deckt auf (${opp.setupFlipsDone}/2)</div>`;
+    } else if (isEnder) {
+      statusHtml = `<div><span class="opp-ender-badge">🏁 BEENDET</span></div>`;
+    }
+
+    // Mini opponent cells: ONLY the big center digit (no corner digits) + consistent 6/9 underline
+    const cellsHtml = opp.board
+      .map((cell, idx) => {
+        if (cell.removed) return `<div class="mini-cell removed-card" data-cell="${idx}"></div>`;
+        if (!cell.revealed) return `<div class="mini-cell hidden-card" data-cell="${idx}"></div>`;
+        const ul = cell.value === 6 || cell.value === 9 ? ' underlined' : '';
+        return `<div class="mini-cell ${getCardColorClass(cell.value)}${ul}" data-cell="${idx}">${cell.value}</div>`;
+      })
+      .join('');
+
+    card.innerHTML = `
+      <div class="opp-top">
+        <span class="opp-name">${escapeHtml(opp.name)}</span>
+        <span class="opp-score-mini">${opp.visibleScore} · Σ${opp.totalScore}</span>
+      </div>
+      ${statusHtml}
+      <div class="mini-board">${cellsHtml}</div>
+    `;
+
+    card.addEventListener('click', () => {
+      sound.playTap();
+      appState.zoomedOpponentId = opp.id;
+      renderOpponentZoomModal(opp, mpRoom);
+      openModal('modal-opponent');
+    });
+
+    strip.appendChild(card);
+  }
+}
+
+// Single concise, non-redundant status line (zero ellipses truncation!)
+function renderTurnBanner(game, me, isMyTurn, mpRoom, { finishingOpponentName = null } = {}) {
+  const banner = $('turn-banner');
+  const textEl = $('turn-banner-text');
+  const timerPill = $('turn-timer-pill');
+
+  banner.classList.remove('your-turn', 'final-turn');
+
+  const isFinalRound =
+    game.roundEnderId !== null &&
+    game.phase !== PHASES.ROUND_OVER &&
+    game.phase !== PHASES.GAME_OVER;
+  const prefix = isFinalRound ? '🏁 LETZTER ZUG · ' : '';
+
+  let text = '';
+  if (finishingOpponentName) {
+    if (isFinalRound) banner.classList.add('final-turn');
+    text = `${prefix}${finishingOpponentName} beendet den Zug`;
+  } else if (game.phase === PHASES.SETUP_FLIP) {
+    if (me.setupFlipsDone < 2) {
+      text = `2 Startkarten aufdecken (${me.setupFlipsDone}/2)`;
+      banner.classList.add('your-turn');
+    } else {
+      text = 'Mitspieler decken auf';
+    }
+  } else if (game.phase === PHASES.ROUND_OVER) {
+    text = `Runde ${game.roundNumber} beendet`;
+  } else if (game.phase === PHASES.GAME_OVER) {
+    text = 'Partie beendet';
+  } else if (isMyTurn) {
+    banner.classList.add(isFinalRound ? 'final-turn' : 'your-turn');
+    if (game.phase === PHASES.CHOOSE_DRAW) {
+      text = `${prefix}Du bist dran: Stapel oder Ablage`;
+    } else if (game.phase === PHASES.PLACE_DISCARD) {
+      text = `${prefix}Karte zum Tauschen antippen`;
+    } else if (game.phase === PHASES.DECIDE_DRAWN) {
+      text = `${prefix}Tauschen oder abwerfen`;
+    } else if (game.phase === PHASES.MUST_FLIP) {
+      text = `${prefix}Verdeckte Karte aufdecken`;
+    }
+  } else {
+    if (isFinalRound) banner.classList.add('final-turn');
+    const active = game.players[game.activePlayerIndex];
+    const activeName = active ? active.name : 'Mitspieler';
+    if (game.phase === PHASES.DECIDE_DRAWN && typeof game.drawnCard === 'number') {
+      text = `${prefix}${activeName} zieht ${game.drawnCard}`;
+    } else if (game.phase === PHASES.PLACE_DISCARD && typeof game.drawnCard === 'number') {
+      text = `${prefix}${activeName} nimmt ${game.drawnCard}`;
+    } else if (game.phase === PHASES.MUST_FLIP) {
+      text = `${prefix}${activeName} deckt auf`;
+    } else {
+      text = `${prefix}${activeName} ist am Zug`;
+    }
+  }
+
+  textEl.textContent = text;
+
+  if (mpRoom && mpRoom.turnDeadline && game.phase !== PHASES.ROUND_OVER && game.phase !== PHASES.GAME_OVER) {
+    const secs = Math.max(0, Math.ceil((mpRoom.turnDeadline - nowServer()) / 1000));
+    timerPill.textContent = `${secs}s`;
+    timerPill.classList.remove('hidden');
+  } else {
+    timerPill.classList.add('hidden');
+  }
+}
+
+function renderPilesStage(game, isMyTurn) {
+  const stage = $('piles-stage');
+  const deckBtn = $('pile-deck');
+  const discardBtn = $('pile-discard');
+  const spotlight = $('drawn-spotlight');
+  const discardDrawnBtn = $('btn-discard-drawn');
+
+  $('deck-count').textContent = String(game.deckCount);
+
+  const canChooseDraw = isMyTurn && game.phase === PHASES.CHOOSE_DRAW;
+  deckBtn.disabled = !canChooseDraw;
+  deckBtn.classList.toggle('selectable', canChooseDraw);
+
+  const canTakeDiscard = canChooseDraw && typeof game.discardTop === 'number';
+  discardBtn.disabled = !canTakeDiscard;
+  discardBtn.classList.toggle('selectable', canTakeDiscard);
+
+  const discardMount = $('discard-card-mount');
+  if (typeof game.discardTop === 'number') {
+    discardMount.innerHTML = renderCardMarkup(game.discardTop);
+  } else {
+    // Full-size calm empty discard silhouette (fixes tiny 'Leer' box in spiel_01!)
+    discardMount.innerHTML = `<div class="pile-empty-slot" aria-label="Ablage leer"></div>`;
+  }
+
+  const showDrawn =
+    (game.phase === PHASES.DECIDE_DRAWN || game.phase === PHASES.PLACE_DISCARD) &&
+    typeof game.drawnCard === 'number';
+
+  stage.classList.toggle('has-drawn', showDrawn);
+
+  if (showDrawn) {
+    spotlight.classList.remove('hidden');
+    spotlight.classList.toggle('opp-thinking', !isMyTurn);
+    $('drawn-card-mount').innerHTML = renderCardMarkup(game.drawnCard);
+
+    const canDiscardDrawn = isMyTurn && game.phase === PHASES.DECIDE_DRAWN;
+    discardDrawnBtn.classList.toggle('hidden', !canDiscardDrawn);
+  } else {
+    spotlight.classList.add('hidden');
+    spotlight.classList.remove('opp-thinking');
+    discardDrawnBtn.classList.add('hidden');
+  }
+}
+
+function renderMyBoard(me, game, isMyTurn) {
+  const grid = $('my-board-grid');
+  const nextSnap = me.board.map((c) => `${c.removed ? 'R' : c.revealed ? c.value : 'H'}`);
+
+  const isMustFlipOnly =
+    (game.phase === PHASES.SETUP_FLIP && me.setupFlipsDone < 2) ||
+    (isMyTurn && game.phase === PHASES.MUST_FLIP);
+
+  grid.innerHTML = '';
+
+  me.board.forEach((cell, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'card-slot';
+    btn.dataset.cell = String(idx);
+
+    const canFlipSetup = game.phase === PHASES.SETUP_FLIP && me.setupFlipsDone < 2 && !cell.revealed && !cell.removed;
+    const canSwap = isMyTurn && (game.phase === PHASES.PLACE_DISCARD || game.phase === PHASES.DECIDE_DRAWN) && !cell.removed;
+    const canMustFlip = isMyTurn && game.phase === PHASES.MUST_FLIP && !cell.revealed && !cell.removed;
+    const interactive = canFlipSetup || canSwap || canMustFlip;
+
+    btn.disabled = !interactive;
+    if (canFlipSetup || canMustFlip) {
+      btn.classList.add('flip-target');
+    } else if (canSwap) {
+      btn.classList.add('selectable');
+    } else if (isMustFlipOnly && cell.revealed && !cell.removed) {
+      // Gently recede already-open cards when player must pick a face-down card to flip
+      btn.classList.add('dimmed-card');
+    }
+
+    if (appState.prevMyBoardSnap && appState.prevMyBoardSnap[idx] !== nextSnap[idx]) {
+      btn.classList.add('just-changed');
+    }
+
+    if (cell.removed) {
+      btn.innerHTML = `<div class="card-removed"></div>`;
+    } else if (!cell.revealed) {
+      btn.innerHTML = renderBackCardMarkup();
+    } else {
+      btn.innerHTML = renderCardMarkup(cell.value);
+    }
+
+    if (interactive) {
+      btn.addEventListener('click', () => {
+        if (canFlipSetup) {
+          dispatchPlayerAction({ type: 'setup_flip', cellIndex: idx });
+        } else if (canMustFlip) {
+          dispatchPlayerAction({ type: 'flip_card', cellIndex: idx });
+        } else if (canSwap) {
+          dispatchPlayerAction({ type: 'swap_card', cellIndex: idx });
+        }
+      });
+    }
+
+    grid.appendChild(btn);
+  });
+
+  appState.prevMyBoardSnap = nextSnap;
+}
+
+function updateMultiplayerCountdowns(mpRoom) {
+  const game = mpRoom.game;
+  if (!game) return;
+  const timerPill = $('turn-timer-pill');
+  if (mpRoom.turnDeadline && game.phase !== PHASES.ROUND_OVER && game.phase !== PHASES.GAME_OVER) {
+    const secs = Math.max(0, Math.ceil((mpRoom.turnDeadline - nowServer()) / 1000));
+    timerPill.textContent = `${secs}s`;
+    timerPill.classList.remove('hidden');
+  } else {
+    timerPill.classList.add('hidden');
+  }
+  const myId = mpRoom.myPlayerId;
+  renderOpponents(game, myId, mpRoom);
+}
+
+function dispatchPlayerAction(action) {
+  if (appState.mode === 'single') {
+    handleSingleplayerAction(action);
+  } else if (appState.mode === 'multi') {
+    sendMpMessage({ type: 'game_action', action });
+  }
+}
+
+function processActionFeedback(events, isHuman) {
+  if (!Array.isArray(events)) return;
+  for (const ev of events) {
+    if (ev.type === 'drew_deck' || ev.type === 'drew_discard' || ev.type === 'discarded_drawn') {
+      sound.playTap();
+    } else if (ev.type === 'setup_flipped' || ev.type === 'flipped_card') {
+      sound.playFlip();
+    } else if (ev.type === 'swapped_card') {
+      sound.playSwap();
+    } else if (ev.type === 'column_cleared') {
+      sound.playTriple();
+      if (isHuman && appState.mode === 'single') recordSingleplayerTriple();
+      showToast('Drilling abgeräumt! −Spalte', 1800);
+    } else if (ev.type === 'round_ended') {
+      sound.playRoundOver();
+    } else if (ev.type === 'game_over') {
+      sound.playWin();
+    }
+  }
+}
+
+// ============================================================================
+// MODALS & FULL-SCREEN VIEWS (Stats, Rules, Leave, QR, Summary, Scoreboard)
+// ============================================================================
+
+function renderOpponentZoomModal(opp, mpRoom) {
+  $('modal-opp-title').textContent = opp.name;
+  const meta = mpRoom?.playerMeta?.[opp.id];
+  const botInfo = opp.isBot ? ` · ${formatBotShortLabel(opp.botDifficulty)}` : '';
+  const extra = meta?.botTakeover ? ' · Bot-Übernahme' : '';
+  $('modal-opp-subtitle').textContent = `Offen: ${opp.visibleScore} · Gesamt: ${opp.totalScore}${botInfo}${extra}`;
+
+  const grid = $('modal-opp-grid');
+  grid.innerHTML = '';
+  opp.board.forEach((cell) => {
+    const slot = document.createElement('div');
+    slot.className = 'card-slot';
+    if (cell.removed) slot.innerHTML = `<div class="card-removed"></div>`;
+    else if (!cell.revealed) slot.innerHTML = renderBackCardMarkup();
+    else slot.innerHTML = renderCardMarkup(cell.value);
+    grid.appendChild(slot);
+  });
+}
+
+function buildScoreTableHtml(game, myId, showLastRound = true) {
+  const sorted = [...game.players].sort((a, b) => a.totalScore - b.totalScore);
+  const winners = new Set(game.winners || []);
+
+  const rows = sorted
+    .map((p, idx) => {
+      const isMe = p.id === myId;
+      const isWinner = game.phase === PHASES.GAME_OVER && winners.has(p.id);
+      const roundCell = showLastRound
+        ? `<td class="num">${p.lastRoundScore ?? '—'}${p.lastRoundDoubled ? '<span class="doubled-badge">×2</span>' : ''}</td>`
+        : '';
+      return `
+        <tr class="${isWinner ? 'winner-row' : ''}">
+          <td>${idx + 1}. ${formatPlayerNameWithSelf(p.name, isMe)}</td>
+          ${roundCell}
+          <td class="num"><strong>${p.totalScore}</strong></td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return `
+    <table class="score-table">
+      <thead>
+        <tr>
+          <th>Spieler</th>
+          ${showLastRound ? '<th class="num">Runde</th>' : ''}
+          <th class="num">Gesamt</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+function renderSummaryModal(game, mpRoom, myId) {
+  const isOver = game.phase === PHASES.GAME_OVER;
+  const titleEl = $('modal-summary-title');
+  const subEl = $('modal-summary-subtitle');
+  const bodyEl = $('modal-summary-body');
+  const skillEl = $('modal-summary-skill');
+  const actionsEl = $('modal-summary-actions');
+
+  if (isOver) {
+    const winnerNames = game.players
+      .filter((p) => game.winners.includes(p.id))
+      .map((p) => p.name);
+    const iWon = game.winners.includes(myId);
+    titleEl.textContent = iWon ? 'Sieg!' : 'Partie beendet';
+    subEl.textContent =
+      winnerNames.length > 1
+        ? `Gleichstand: ${winnerNames.join(' & ')}`
+        : `${winnerNames[0] || 'Sieger'} gewinnt nach ${game.roundNumber} Runden.`;
+  } else {
+    titleEl.textContent = `Runde ${game.roundNumber} beendet`;
+    const doubledPlayer = game.players.find((p) => p.lastRoundDoubled);
+    subEl.textContent = doubledPlayer
+      ? `${doubledPlayer.name} hatte nicht die niedrigste Summe — Punkte verdoppelt (×2)!`
+      : 'Alle Karten wurden aufgedeckt und gezählt.';
+  }
+
+  bodyEl.innerHTML = buildScoreTableHtml(game, myId, true);
+
+  if (isOver && appState.mode === 'single' && appState.spLastSkillChange) {
+    const ch = appState.spLastSkillChange;
+    const trendHtml =
+      ch.delta > 0
+        ? `<span class="skill-delta-pill up">+${ch.delta} Elo</span>`
+        : ch.delta < 0
+          ? `<span class="skill-delta-pill down">${ch.delta} Elo</span>`
+          : `<span class="skill-delta-pill flat">±0 Elo</span>`;
+    skillEl.innerHTML = renderEloMeterHtml(ch.nextElo, {
+      trendHtml,
+      headerLabel: 'Dein neues Elo-Rating',
+    });
+    skillEl.classList.remove('hidden');
+  } else {
+    skillEl.classList.add('hidden');
+    skillEl.innerHTML = '';
+  }
+
+  actionsEl.innerHTML = '';
+
+  if (appState.mode === 'single') {
+    if (isOver) {
+      const menuBtn = document.createElement('button');
+      menuBtn.className = 'btn btn-ghost';
+      menuBtn.type = 'button';
+      menuBtn.textContent = 'Zum Menü';
+      menuBtn.addEventListener('click', () => {
+        closeModal('modal-summary');
+        stopSingleplayerTimers();
+        setView('home', { recordPrev: false });
+      });
+
+      const againBtn = document.createElement('button');
+      againBtn.className = 'btn btn-amber';
+      againBtn.type = 'button';
+      againBtn.textContent = 'Nochmal spielen';
+      againBtn.addEventListener('click', () => {
+        closeModal('modal-summary');
+        startSingleplayerGame();
+      });
+
+      actionsEl.appendChild(menuBtn);
+      actionsEl.appendChild(againBtn);
+    } else {
+      const nextBtn = document.createElement('button');
+      nextBtn.className = 'btn btn-amber btn-block';
+      nextBtn.type = 'button';
+      nextBtn.textContent = `Runde ${game.roundNumber + 1} starten`;
+      nextBtn.addEventListener('click', () => {
+        closeModal('modal-summary');
+        appState.shownSummaryKey = null;
+        appState.prevRenderedGame = null;
+        appState.prevMyBoardSnap = null;
+        appState.lastFinalRoundShownKey = null;
+        startNewRound(appState.spRawState);
+        syncSingleplayerView();
+        scheduleSingleplayerBots();
+      });
+      actionsEl.appendChild(nextBtn);
+    }
+  } else if (appState.mode === 'multi' && mpRoom) {
+    if (isOver) {
+      if (mpRoom.isHost) {
+        const lobbyBtn = document.createElement('button');
+        lobbyBtn.className = 'btn btn-amber btn-block';
+        lobbyBtn.type = 'button';
+        lobbyBtn.textContent = 'Zurück in die Lobby (Rematch)';
+        lobbyBtn.addEventListener('click', () => sendMpMessage({ type: 'return_to_lobby' }));
+        actionsEl.appendChild(lobbyBtn);
+      } else {
+        const leaveBtn = document.createElement('button');
+        leaveBtn.className = 'btn btn-ghost';
+        leaveBtn.type = 'button';
+        leaveBtn.textContent = 'Raum verlassen';
+        leaveBtn.addEventListener('click', () => leaveMultiplayerRoom());
+        actionsEl.appendChild(leaveBtn);
+      }
+    } else {
+      const nextBtn = document.createElement('button');
+      nextBtn.className = 'btn btn-amber btn-block';
+      nextBtn.type = 'button';
+      if (mpRoom.isHost) {
+        nextBtn.textContent = `Runde ${game.roundNumber + 1} starten`;
+      } else if (mpRoom.iAmRoundReady) {
+        nextBtn.textContent = `Bereit (${mpRoom.roundReadyCount}/${mpRoom.roundReadyNeeded})`;
+        nextBtn.disabled = true;
+      } else {
+        nextBtn.textContent = `Bereit für nächste Runde (${mpRoom.roundReadyCount}/${mpRoom.roundReadyNeeded})`;
+      }
+      nextBtn.addEventListener('click', () => sendMpMessage({ type: 'next_round' }));
+      actionsEl.appendChild(nextBtn);
+    }
+  }
+}
+
+function renderScoreboardModal() {
+  const game = appState.currentViewState;
+  if (!game) return;
+  const myId = appState.mode === 'multi' ? appState.mpRoom?.myPlayerId : 'me';
+  $('modal-scoreboard-body').innerHTML = buildScoreTableHtml(game, myId, true);
+}
+
+function openStatsView() {
+  const stats = loadStats();
+  const eloState = loadAdaptiveSkillState();
+  appState.spSkill = eloState;
+  const winRate = stats.gamesPlayed > 0 ? Math.round((stats.wins / stats.gamesPlayed) * 100) : 0;
+
+  $('stats-skill-mount').innerHTML = renderEloMeterHtml(eloState.elo, {
+    headerLabel: 'Dein Elo-Rating',
+  });
+
+  $('stats-body').innerHTML = `
+    <div class="stat-tile"><span>Partien gespielt</span><strong>${stats.gamesPlayed}</strong></div>
+    <div class="stat-tile"><span>Siege (${winRate} %)</span><strong>${stats.wins}</strong></div>
+    <div class="stat-tile"><span>Beste Einzelrunde</span><strong>${stats.bestRoundScore ?? '—'}</strong></div>
+    <div class="stat-tile"><span>Bestes Endergebnis</span><strong>${stats.bestGameScore ?? '—'}</strong></div>
+    <div class="stat-tile"><span>Drillinge abgeräumt</span><strong>${stats.triplesCleared}</strong></div>
+    <div class="stat-tile"><span>Beste Siegesserie</span><strong>${stats.bestStreak}</strong></div>
+  `;
+  setView('stats');
+}
+
+function openRulesView() {
+  setView('rules');
+}
+
+function openLeaveGameModal() {
+  const titleEl = $('modal-leave-title');
+  const descEl = $('modal-leave-desc');
+  const actionsEl = $('modal-leave-actions');
+  actionsEl.innerHTML = '';
+
+  if (appState.mode === 'single') {
+    const canSave = appState.spRawState && appState.spRawState.phase !== PHASES.GAME_OVER;
+    titleEl.textContent = 'Partie verlassen?';
+    descEl.textContent = canSave
+      ? 'Du kannst den aktuellen Stand speichern und später genau hier weiterspielen.'
+      : 'Zurück zum Startbildschirm kehren?';
+
+    if (canSave) {
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-amber btn-block';
+      saveBtn.textContent = 'Speichern & beenden';
+      saveBtn.addEventListener('click', () => {
+        saveSavedSingleplayerGame({
+          state: appState.spRawState,
+          recordedRound: appState.spRecordedRound,
+        });
+        closeModal('modal-leave');
+        stopSingleplayerTimers();
+        clearDeferredBannerTimer();
+        setView('home', { recordPrev: false });
+        showToast('Partie gespeichert — du kannst sie jederzeit fortsetzen.');
+      });
+      actionsEl.appendChild(saveBtn);
+    }
+
+    const abortBtn = document.createElement('button');
+    abortBtn.type = 'button';
+    abortBtn.className = 'btn btn-surface btn-block';
+    abortBtn.textContent = canSave ? 'Ohne Speichern beenden' : 'Zum Menü';
+    abortBtn.addEventListener('click', () => {
+      clearSavedSingleplayerGame();
+      closeModal('modal-leave');
+      stopSingleplayerTimers();
+      clearDeferredBannerTimer();
+      setView('home', { recordPrev: false });
+    });
+    actionsEl.appendChild(abortBtn);
+
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'btn btn-ghost btn-block';
+    stayBtn.textContent = 'Weiterspielen';
+    stayBtn.addEventListener('click', () => closeModal('modal-leave'));
+    actionsEl.appendChild(stayBtn);
+  } else {
+    titleEl.textContent = 'Multiplayer-Raum verlassen?';
+    descEl.textContent = 'Wenn du den Raum verlässt, übernimmt ein Bot deinen Platz am Tisch.';
+
+    const leaveBtn = document.createElement('button');
+    leaveBtn.type = 'button';
+    leaveBtn.className = 'btn btn-danger btn-block';
+    leaveBtn.textContent = 'Raum verlassen';
+    leaveBtn.addEventListener('click', () => {
+      closeModal('modal-leave');
+      leaveMultiplayerRoom();
+    });
+
+    const stayBtn = document.createElement('button');
+    stayBtn.type = 'button';
+    stayBtn.className = 'btn btn-ghost btn-block';
+    stayBtn.textContent = 'Weiterspielen';
+    stayBtn.addEventListener('click', () => closeModal('modal-leave'));
+
+    actionsEl.appendChild(leaveBtn);
+    actionsEl.appendChild(stayBtn);
+  }
+
+  openModal('modal-leave');
+}
+
+function leaveMultiplayerRoom() {
+  appState.mpIntentionalLeave = true;
+  appState.activeRoomFromSession = null;
+  appState.mpRoomCode = null;
+  appState.mpRoom = null;
+  clearDeferredBannerTimer();
+  disconnectRoomSocket(true);
+  closeAllModals();
+  setView('home', { recordPrev: false });
+}
+
+function openQrModal() {
+  const code = appState.mpRoomCode;
+  if (!code) return;
+  const url = getLobbyInviteUrl();
+  $('modal-qr-code').textContent = code;
+  $('modal-qr-svg').innerHTML = renderQrSvg(url);
+  openModal('modal-qr');
+}
+
+// ============================================================================
+// PWA INSTALL PROMPT & SERVICE WORKER
+// ============================================================================
+
+function setupPwaInstall() {
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    appState.deferredInstallPrompt = e;
+    if (!isStandalone) $('install-banner').classList.remove('hidden');
+  });
+
+  if (isIos && !isStandalone) {
+    $('install-banner').classList.remove('hidden');
+  }
+
+  $('btn-install-app').addEventListener('click', async () => {
+    if (appState.deferredInstallPrompt) {
+      appState.deferredInstallPrompt.prompt();
+      const choice = await appState.deferredInstallPrompt.userChoice;
+      appState.deferredInstallPrompt = null;
+      if (choice.outcome === 'accepted') {
+        $('install-banner').classList.add('hidden');
+        showToast('Skyjo wird als App installiert!');
+      }
+    } else if (isIos) {
+      openModal('modal-ios-install');
+    }
+  });
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+}
+
+// ============================================================================
+// EVENT LISTENERS & BOOTSTRAP
+// ============================================================================
+
+function bindEvents() {
+  // Theme & Sound
+  const toggleTheme = () => {
+    const cur = document.documentElement.getAttribute('data-theme');
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+    sound.playTap();
+  };
+  $('btn-home-theme').addEventListener('click', toggleTheme);
+  $('btn-game-theme').addEventListener('click', toggleTheme);
+
+  const toggleSound = () => {
+    const enabled = sound.toggle();
+    updateSoundButtons();
+    showToast(enabled ? 'Ton & Vibration an' : 'Ton & Vibration aus');
+  };
+  $('btn-home-sound').addEventListener('click', toggleSound);
+  $('btn-game-sound').addEventListener('click', toggleSound);
+
+  // Home navigation & identity
+  $('btn-go-single').addEventListener('click', () => {
+    sound.playTap();
+    setView('sp-setup');
+  });
+  $('btn-go-multi').addEventListener('click', () => {
+    sound.playTap();
+    setView('online');
+  });
+  $('btn-home-stats').addEventListener('click', () => {
+    sound.playTap();
+    openStatsView();
+  });
+  $('btn-home-elo-chip').addEventListener('click', () => {
+    sound.playTap();
+    openStatsView();
+  });
+  $('btn-home-rules').addEventListener('click', () => {
+    sound.playTap();
+    openRulesView();
+  });
+  $('btn-home-rules-link').addEventListener('click', () => {
+    sound.playTap();
+    openRulesView();
+  });
+
+  // Name edit modal
+  $('btn-edit-name').addEventListener('click', () => {
+    sound.playTap();
+    $('input-player-name').value = appState.playerName;
+    openModal('modal-name');
+    setTimeout(() => $('input-player-name').focus(), 40);
+  });
+  $('btn-save-name').addEventListener('click', () => {
+    savePlayerName($('input-player-name').value);
+    closeModal('modal-name');
+    showToast(`Name gespeichert: ${getEffectiveName()}`);
+  });
+  $('input-player-name').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('btn-save-name').click();
+  });
+
+  // Home Resume Strips
+  $('btn-resume-sp').addEventListener('click', () => {
+    sound.playTap();
+    resumeSavedSingleplayerGame();
+  });
+  $('btn-discard-saved-sp').addEventListener('click', () => {
+    clearSavedSingleplayerGame();
+    refreshHomeIdentityAndBanners();
+    showToast('Gespeicherte Partie entfernt.');
+  });
+  $('btn-rejoin-active').addEventListener('click', () => {
+    if (appState.activeRoomFromSession) {
+      connectToRoom(appState.activeRoomFromSession);
+    }
+  });
+
+  // Back buttons
+  $('btn-sp-back').addEventListener('click', () => setView('home', { recordPrev: false }));
+  $('btn-online-back').addEventListener('click', () => setView('home', { recordPrev: false }));
+  $('btn-stats-back').addEventListener('click', () => {
+    const target = appState.prevView && appState.prevView !== 'stats' ? appState.prevView : 'home';
+    setView(target, { recordPrev: false });
+  });
+  $('btn-rules-back').addEventListener('click', () => {
+    const target = appState.prevView && appState.prevView !== 'rules' ? appState.prevView : 'home';
+    setView(target, { recordPrev: false });
+  });
+
+  // Singleplayer Setup Controls
+  const cfg = appState.spConfig;
+  $('sp-players-dec').addEventListener('click', () => {
+    if (cfg.playerCount > 2) {
+      cfg.playerCount--;
+      sound.playTap();
+      persistSpConfig();
+      renderSingleplayerSetup();
+    }
+  });
+  $('sp-players-inc').addEventListener('click', () => {
+    if (cfg.playerCount < 8) {
+      cfg.playerCount++;
+      sound.playTap();
+      persistSpConfig();
+      renderSingleplayerSetup();
+    }
+  });
+
+  $('sp-preset-quick').addEventListener('click', () => {
+    cfg.endPreset = 'quick';
+    cfg.endMode = 'points';
+    cfg.targetPoints = 50;
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-preset-classic').addEventListener('click', () => {
+    cfg.endPreset = 'classic';
+    cfg.endMode = 'points';
+    cfg.targetPoints = 100;
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-preset-custom').addEventListener('click', () => {
+    cfg.endPreset = 'custom';
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+
+  $('sp-end-points').addEventListener('click', () => {
+    cfg.endMode = 'points';
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-end-rounds').addEventListener('click', () => {
+    cfg.endMode = 'rounds';
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-points-dec').addEventListener('click', () => {
+    cfg.targetPoints = Math.max(50, cfg.targetPoints - 5);
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-points-inc').addEventListener('click', () => {
+    cfg.targetPoints = Math.min(200, cfg.targetPoints + 5);
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-rounds-dec').addEventListener('click', () => {
+    cfg.targetRounds = Math.max(1, cfg.targetRounds - 1);
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-rounds-inc').addEventListener('click', () => {
+    cfg.targetRounds = Math.min(15, cfg.targetRounds + 1);
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+
+  $('sp-mode-adaptive').addEventListener('click', () => {
+    cfg.adaptive = true;
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('sp-mode-manual').addEventListener('click', () => {
+    cfg.adaptive = false;
+    sound.playTap();
+    persistSpConfig();
+    renderSingleplayerSetup();
+  });
+  $('btn-sp-open-stats').addEventListener('click', () => {
+    sound.playTap();
+    openStatsView();
+  });
+  $('btn-sp-elo-info').addEventListener('click', () => openModal('modal-info'));
+  $('btn-stats-elo-info').addEventListener('click', () => openModal('modal-info'));
+
+  document.querySelectorAll('[data-sp-elo]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playTap();
+      setAllSpBots(`elo:${Number(btn.dataset.spElo)}`);
+    });
+  });
+  $('btn-sp-all-godmode').addEventListener('click', () => {
+    sound.playTap();
+    setAllSpBots('expert');
+  });
+  $('sp-master-elo-range').addEventListener('input', (e) => {
+    setAllSpBots(`elo:${Number(e.target.value)}`);
+  });
+
+  $('btn-start-single').addEventListener('click', () => {
+    sound.playTap();
+    startSingleplayerGame();
+  });
+
+  // Multiplayer Screen (5-Box Code, Paste, Create, Join)
+  setupRoomCodeBoxes();
+  $('btn-paste-code').addEventListener('click', async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      const filled = fillRoomCodeBoxes(txt);
+      if (filled.length >= 4) showToast(`Code ${filled} eingefügt`);
+      else showToast('Kein gültiger Raumcode in der Zwischenablage.');
+    } catch {
+      showToast('Bitte füge den Code direkt in das erste Feld ein.');
+    }
+  });
+  $('btn-join-room').addEventListener('click', () => joinOnlineRoom(getRoomCodeFromBoxes()));
+  $('btn-create-room').addEventListener('click', () => createOnlineRoom());
+
+  // Lobby Actions
+  $('btn-lobby-leave').addEventListener('click', () => leaveMultiplayerRoom());
+  $('btn-copy-room-code').addEventListener('click', async () => {
+    if (!appState.mpRoomCode) return;
+    try {
+      await navigator.clipboard.writeText(appState.mpRoomCode);
+      showToast(`Raumcode ${appState.mpRoomCode} kopiert!`);
+    } catch {
+      showToast(`Raumcode: ${appState.mpRoomCode}`);
+    }
+  });
+  $('btn-share-room').addEventListener('click', async () => {
+    if (!appState.mpRoomCode) return;
+    const shareUrl = getLobbyInviteUrl();
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Skyjo Einladung',
+          text: `Spiel mit mir eine Runde Skyjo! Raumcode: ${appState.mpRoomCode}`,
+          url: shareUrl,
+        });
+        return;
+      } catch {}
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Einladungslink kopiert!');
+    } catch {
+      showToast(`Raumcode: ${appState.mpRoomCode}`);
+    }
+  });
+  $('btn-show-qr').addEventListener('click', () => {
+    sound.playTap();
+    openQrModal();
+  });
+  $('btn-qr-copy-link').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(getLobbyInviteUrl());
+      showToast('Einladungslink kopiert!');
+    } catch {
+      showToast(`Raumcode: ${appState.mpRoomCode}`);
+    }
+  });
+
+  // Lobby explicit + Bot button
+  $('btn-lobby-add-bot').addEventListener('click', () => {
+    const room = appState.mpRoom;
+    if (!room || !room.isHost || !room.lobby.canAddBot) return;
+    sound.playTap();
+    const diffs = [...(room.settings.botSlotDifficulties || []), 'medium'];
+    sendMpMessage({
+      type: 'update_settings',
+      settings: { botCount: room.lobby.botCount + 1, botSlotDifficulties: diffs },
+    });
+  });
+
+  // Lobby rule presets & custom steppers
+  $('mp-preset-quick').addEventListener('click', () => {
+    $('mp-custom-end-wrap').dataset.forceOpen = '0';
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: 50 } });
+  });
+  $('mp-preset-classic').addEventListener('click', () => {
+    $('mp-custom-end-wrap').dataset.forceOpen = '0';
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: 100 } });
+  });
+  $('mp-preset-custom').addEventListener('click', () => {
+    $('mp-custom-end-wrap').dataset.forceOpen = '1';
+    if (appState.mpRoom) renderLobby(appState.mpRoom);
+  });
+  $('mp-end-points').addEventListener('click', () => {
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'points' } });
+  });
+  $('mp-end-rounds').addEventListener('click', () => {
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds' } });
+  });
+  $('mp-points-dec').addEventListener('click', () => {
+    const cur = appState.mpRoom?.settings?.targetPoints ?? 100;
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: Math.max(50, cur - 5) } });
+  });
+  $('mp-points-inc').addEventListener('click', () => {
+    const cur = appState.mpRoom?.settings?.targetPoints ?? 100;
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: Math.min(200, cur + 5) } });
+  });
+  $('mp-rounds-dec').addEventListener('click', () => {
+    const cur = appState.mpRoom?.settings?.targetRounds ?? 5;
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds', targetRounds: Math.max(1, cur - 1) } });
+  });
+  $('mp-rounds-inc').addEventListener('click', () => {
+    const cur = appState.mpRoom?.settings?.targetRounds ?? 5;
+    sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds', targetRounds: Math.min(15, cur + 1) } });
+  });
+
+  document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: Number(btn.dataset.timer) } });
+    });
+  });
+  document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sendMpMessage({ type: 'update_settings', settings: { replacementBotDifficulty: btn.dataset.rep } });
+    });
+  });
+  $('btn-mp-start').addEventListener('click', () => sendMpMessage({ type: 'start_game' }));
+
+  // Game Table Actions
+  $('pile-deck').addEventListener('click', () => dispatchPlayerAction({ type: 'draw_deck' }));
+  $('pile-discard').addEventListener('click', () => dispatchPlayerAction({ type: 'draw_discard' }));
+  $('btn-discard-drawn').addEventListener('click', () => dispatchPlayerAction({ type: 'discard_drawn' }));
+
+  $('btn-game-exit').addEventListener('click', () => {
+    sound.playTap();
+    openLeaveGameModal();
+  });
+  $('btn-game-scoreboard').addEventListener('click', () => {
+    renderScoreboardModal();
+    openModal('modal-scoreboard');
+  });
+  $('btn-game-rules').addEventListener('click', () => {
+    sound.playTap();
+    openRulesView();
+  });
+
+  // Stats Reset (styled in-app confirmation — zero native confirm!)
+  $('btn-reset-stats').addEventListener('click', () => {
+    openConfirmModal({
+      title: 'Statistik & Elo zurücksetzen?',
+      description: `Alle Singleplayer-Statistiken werden gelöscht und dein Elo-Rating startet wieder bei ${DEFAULT_PLAYER_ELO}.`,
+      confirmLabel: 'Zurücksetzen',
+      onConfirm: () => {
+        resetStats();
+        appState.spSkill = resetAdaptiveSkillState();
+        openStatsView();
+        showToast('Statistik & Elo wurden zurückgesetzt.');
+      },
+    });
+  });
+
+  $('btn-confirm-ok').addEventListener('click', () => {
+    const fn = appState.confirmAction;
+    appState.confirmAction = null;
+    closeModal('modal-confirm');
+    if (typeof fn === 'function') fn();
+  });
+
+  // Modal Close Triggers
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop && backdrop.id !== 'modal-summary') {
+        backdrop.classList.add('hidden');
+      }
+    });
+  });
+
+  window.addEventListener('online', updateOnlineIndicator);
+  window.addEventListener('offline', updateOnlineIndicator);
+}
+
+function init() {
+  applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
+  updateSoundButtons();
+  bindEvents();
+  refreshHomeIdentityAndBanners();
+  renderSingleplayerSetup();
+  updateOnlineIndicator();
+  setupPwaInstall();
+  initSessionFromServer();
+}
+
+init();

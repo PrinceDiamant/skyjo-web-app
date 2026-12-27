@@ -1,0 +1,11 @@
+.git/
+.gitignore
+.env
+.env.*
+node_modules/
+test/
+docs/
+ai-agents/
+AGENTS.md
+README.md
+*.log

@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b2629" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Skyjo" />
+  <meta name="description" content="Skyjo mobile-first als Web-App spielen – Singleplayer gegen adaptive Bots oder Multiplayer mit Freunden über Raumcode." />
+
+  <title>Skyjo – Kartenspiel</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- =================================================================== -->
+    <!-- VIEW 1: HOME (Calm, scroll-free mobile-first entry)                 -->
+    <!-- =================================================================== -->
+    <section id="view-home" class="view view-home active" aria-label="Startseite">
+      <div class="screen-container home-container">
+        <header class="top-icon-bar">
+          <div class="top-icon-group">
+            <button id="btn-home-stats" class="icon-btn" type="button" aria-label="Statistik" title="Statistik">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11"/><path d="M12 19V5"/><path d="M19 19v-7"/></svg>
+            </button>
+          </div>
+          <div class="top-icon-group">
+            <button id="btn-home-rules" class="icon-btn" type="button" aria-label="Spielregeln" title="Spielregeln">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"/><circle cx="12" cy="17.2" r="0.7" fill="currentColor"/></svg>
+            </button>
+            <button id="btn-home-sound" class="icon-btn" type="button" aria-label="Ton umschalten" title="Ton & Vibration"></button>
+            <button id="btn-home-theme" class="icon-btn" type="button" aria-label="Design umschalten" title="Hell / Dunkel"></button>
+          </div>
+        </header>
+
+        <!-- Resume active Multiplayer room (shown only when a live session exists) -->
+        <div id="rejoin-banner" class="resume-strip hidden">
+          <div class="resume-strip-info">
+            <span class="resume-dot live"></span>
+            <div>
+              <strong>Multiplayer-Raum aktiv</strong>
+              <span id="rejoin-room-label" class="muted-tiny">Raum ...</span>
+            </div>
+          </div>
+          <button id="btn-rejoin-active" class="btn btn-amber btn-sm" type="button">Zurückkehren</button>
+        </div>
+
+        <!-- Resume saved Singleplayer game (shown only when saved in localStorage) -->
+        <div id="saved-sp-banner" class="resume-strip hidden">
+          <div class="resume-strip-info">
+            <span class="resume-dot saved"></span>
+            <div>
+              <strong>Gespeicherte Partie</strong>
+              <span id="saved-sp-label" class="muted-tiny">Runde 1</span>
+            </div>
+          </div>
+          <div class="resume-strip-actions">
+            <button id="btn-resume-sp" class="btn btn-amber btn-sm" type="button">Fortsetzen</button>
+            <button id="btn-discard-saved-sp" class="icon-btn compact subtle" type="button" aria-label="Gespeicherte Partie verwerfen" title="Verwerfen">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Centered Hero + Equally Prominent Mode Buttons -->
+        <main class="home-center">
+          <div class="home-brand">
+            <div class="brand-fan" aria-hidden="true">
+              <span class="fan-card val-neg"><em>-2</em><b>-2</b></span>
+              <span class="fan-card val-zero"><em>0</em><b>0</b></span>
+              <span class="fan-card val-low"><em>4</em><b>4</b></span>
+              <span class="fan-card val-mid"><em>8</em><b>8</b></span>
+              <span class="fan-card val-high"><em>12</em><b>12</b></span>
+            </div>
+            <h1 class="home-title">SKYJO</h1>
+            <div class="home-identity-row">
+              <button id="btn-edit-name" class="identity-chip" type="button" aria-label="Spielername ändern">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20c1.4-3.6 4.1-5 7-5s5.6 1.4 7 5"/></svg>
+                <span id="home-name-label">Du</span>
+                <svg class="chip-edit-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <button id="btn-home-elo-chip" class="identity-chip elo-pill-chip" type="button" aria-label="Elo-Rating und Statistik öffnen">
+                <span id="home-elo-label">🎲 800</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="mode-cta-stack" role="navigation" aria-label="Spielmodus wählen">
+            <button id="btn-go-single" class="mode-hero-btn" type="button">
+              <span class="mode-hero-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="13" height="16" rx="2.5"/><path d="M8 2h10a2.5 2.5 0 0 1 2.5 2.5v13"/><path d="M7.5 11.5h4"/><path d="M9.5 9.5v4"/></svg>
+              </span>
+              <span class="mode-hero-copy">
+                <strong>Singleplayer</strong>
+                <span>Gegen Bots &amp; adaptives Elo</span>
+              </span>
+              <svg class="mode-hero-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+
+            <button id="btn-go-multi" class="mode-hero-btn" type="button">
+              <span class="mode-hero-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c1-3.2 3.5-4.5 6.5-4.5s5.5 1.3 6.5 4.5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 15.2c2.2.3 4 1.5 5 4.3"/></svg>
+              </span>
+              <span class="mode-hero-copy">
+                <strong>Multiplayer</strong>
+                <span>Online mit Freunden per Raumcode</span>
+              </span>
+              <svg class="mode-hero-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+          </div>
+        </main>
+
+        <footer class="home-footer">
+          <button id="btn-home-rules-link" class="text-link-btn" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>So funktioniert Skyjo</span>
+          </button>
+
+          <div id="install-banner" class="install-pill hidden">
+            <span>Als App installieren</span>
+            <button id="btn-install-app" class="btn btn-surface btn-xs" type="button">Installieren</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: SINGLEPLAYER SETUP                                          -->
+    <!-- =================================================================== -->
+    <section id="view-sp-setup" class="view view-page" aria-label="Singleplayer einrichten">
+      <div class="page-shell">
+        <header class="page-header">
+          <button id="btn-sp-back" class="icon-btn" type="button" aria-label="Zurück zum Menü">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 class="page-title">Singleplayer</h2>
+          <span class="header-spacer" aria-hidden="true"></span>
+        </header>
+
+        <div class="page-scroll">
+          <!-- Card 1: Players & Game End -->
+          <div class="surface-card">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <span class="setting-title">Spieleranzahl</span>
+                <span class="setting-sub">Du + Bots am Tisch</span>
+              </div>
+              <div class="stepper" role="group" aria-label="Spieleranzahl">
+                <button id="sp-players-dec" class="stepper-btn" type="button" aria-label="Weniger Spieler">−</button>
+                <strong id="sp-players-val" class="stepper-val">4</strong>
+                <button id="sp-players-inc" class="stepper-btn" type="button" aria-label="Mehr Spieler">+</button>
+              </div>
+            </div>
+
+            <div class="card-divider"></div>
+
+            <div class="setting-block">
+              <div class="setting-head">
+                <span class="setting-title">Spielende</span>
+                <span id="sp-end-summary" class="setting-badge">Bis 100 Pkt.</span>
+              </div>
+              <div class="preset-row three-col" role="group" aria-label="Spielende-Vorlagen">
+                <button id="sp-preset-quick" class="preset-btn" type="button">
+                  <strong>Schnell</strong>
+                  <span>50 Punkte</span>
+                </button>
+                <button id="sp-preset-classic" class="preset-btn active" type="button">
+                  <strong>Klassisch</strong>
+                  <span>100 Punkte</span>
+                </button>
+                <button id="sp-preset-custom" class="preset-btn" type="button">
+                  <strong>Eigene</strong>
+                  <span>Punkte / Runden</span>
+                </button>
+              </div>
+
+              <div id="sp-custom-end-wrap" class="custom-end-panel hidden">
+                <div class="seg-control">
+                  <button id="sp-end-points" class="seg-btn active" type="button">Punkte-Limit</button>
+                  <button id="sp-end-rounds" class="seg-btn" type="button">Rundenanzahl</button>
+                </div>
+                <div id="sp-points-control" class="setting-row compact-row">
+                  <span class="setting-sub">Beendet ab mindestens</span>
+                  <div class="stepper" role="group" aria-label="Punkte-Limit">
+                    <button id="sp-points-dec" class="stepper-btn" type="button" aria-label="Weniger Punkte">−</button>
+                    <strong id="sp-points-val" class="stepper-val wide">100 Pkt.</strong>
+                    <button id="sp-points-inc" class="stepper-btn" type="button" aria-label="Mehr Punkte">+</button>
+                  </div>
+                </div>
+                <div id="sp-rounds-control" class="setting-row compact-row hidden">
+                  <span class="setting-sub">Feste Anzahl Runden</span>
+                  <div class="stepper" role="group" aria-label="Rundenanzahl">
+                    <button id="sp-rounds-dec" class="stepper-btn" type="button" aria-label="Weniger Runden">−</button>
+                    <strong id="sp-rounds-val" class="stepper-val wide">5 Runden</strong>
+                    <button id="sp-rounds-inc" class="stepper-btn" type="button" aria-label="Mehr Runden">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card 2: Bot Difficulty -->
+          <div class="surface-card">
+            <div class="setting-block">
+              <div class="setting-head">
+                <span class="setting-title">Bot-Stärke</span>
+                <button id="btn-sp-elo-info" class="info-icon-btn" type="button" aria-label="Infos zu Bot-Stufen und Elo" title="Infos zu Bot-Stufen & Elo">i</button>
+              </div>
+
+              <div class="seg-control">
+                <button id="sp-mode-adaptive" class="seg-btn active" type="button">✨ Adaptiv</button>
+                <button id="sp-mode-manual" class="seg-btn" type="button">🎯 Feste Stufe</button>
+              </div>
+
+              <!-- Adaptive Summary (clean, non-technical) -->
+              <div id="sp-adaptive-card" class="adaptive-summary-box">
+                <div class="adaptive-summary-main">
+                  <span id="sp-adaptive-emoji" class="adaptive-rank-emoji">🎲</span>
+                  <div class="adaptive-summary-copy">
+                    <strong id="sp-adaptive-rank-line">800 · Freizeit</strong>
+                    <span>Bots passen sich automatisch deinem Niveau an.</span>
+                  </div>
+                </div>
+                <button id="btn-sp-open-stats" class="btn btn-surface btn-xs" type="button">Statistik</button>
+              </div>
+
+              <!-- Manual Tier Selector -->
+              <div id="sp-manual-bots" class="manual-panel hidden">
+                <div class="tier-grid" role="group" aria-label="Bot-Stufe wählen">
+                  <button class="tier-btn" data-sp-elo="650" type="button">
+                    <span class="tier-emoji">🌱</span>
+                    <strong>Anfänger</strong>
+                    <small>650</small>
+                  </button>
+                  <button class="tier-btn active" data-sp-elo="1000" type="button">
+                    <span class="tier-emoji">🎲</span>
+                    <strong>Freizeit</strong>
+                    <small>1000</small>
+                  </button>
+                  <button class="tier-btn" data-sp-elo="1250" type="button">
+                    <span class="tier-emoji">🎯</span>
+                    <strong>Taktiker</strong>
+                    <small>1250</small>
+                  </button>
+                  <button class="tier-btn" data-sp-elo="1500" type="button">
+                    <span class="tier-emoji">🧠</span>
+                    <strong>Profi</strong>
+                    <small>1500</small>
+                  </button>
+                </div>
+
+                <button id="btn-sp-all-godmode" class="godmode-pill-btn" data-sp-all-diff="expert" type="button">
+                  <span>👑 <strong>Godmode</strong> <small>Endboss · 1570</small></span>
+                  <span class="godmode-pill-tag">3-Ply</span>
+                </button>
+
+                <!-- Collapsed Fine-Tuning (Continuous Elo Slider + Per-Bot Slots) -->
+                <details id="sp-bots-details" class="disclosure-card">
+                  <summary class="disclosure-summary">
+                    <span>Feinjustierung (Elo &amp; Einzel-Bots)</span>
+                    <span id="sp-bots-summary-hint" class="muted-tiny">1000 · Alle gleich</span>
+                  </summary>
+                  <div class="disclosure-body">
+                    <div class="fine-elo-row">
+                      <div class="setting-head">
+                        <span class="muted-tiny">Elo-Wert für alle Bots</span>
+                        <strong id="sp-master-elo-badge" class="setting-badge">🎲 1000 · Freizeit</strong>
+                      </div>
+                      <input id="sp-master-elo-range" class="clean-range" type="range" min="600" max="1500" step="25" value="1000" aria-label="Bot Elo-Stärke" />
+                      <div class="range-ticks"><span>600</span><span>1000</span><span>1250</span><span>1500</span></div>
+                    </div>
+                    <div class="card-divider"></div>
+                    <div id="sp-bots-list" class="bot-rows-list"></div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="sticky-footer">
+          <button id="btn-start-single" class="btn btn-amber btn-lg btn-block" type="button">
+            Partie starten
+          </button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 3: MULTIPLAYER MENU (Join by 5 boxes or Create Room)           -->
+    <!-- =================================================================== -->
+    <section id="view-online" class="view view-page" aria-label="Multiplayer">
+      <div class="page-shell">
+        <header class="page-header">
+          <button id="btn-online-back" class="icon-btn" type="button" aria-label="Zurück zum Menü">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 class="page-title">Multiplayer</h2>
+          <span id="online-status-pill" class="conn-pill">Online</span>
+        </header>
+
+        <div class="page-scroll">
+          <!-- Join Card -->
+          <div class="surface-card">
+            <div class="setting-block">
+              <span class="setting-title">Raumcode eingeben</span>
+              <div id="code-boxes-row" class="code-boxes-row" role="group" aria-label="5-stelliger Raumcode">
+                <input class="code-char-box" type="text" maxlength="1" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Zeichen 1" data-code-idx="0" />
+                <input class="code-char-box" type="text" maxlength="1" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Zeichen 2" data-code-idx="1" />
+                <input class="code-char-box" type="text" maxlength="1" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Zeichen 3" data-code-idx="2" />
+                <input class="code-char-box" type="text" maxlength="1" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Zeichen 4" data-code-idx="3" />
+                <input class="code-char-box" type="text" maxlength="1" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Zeichen 5" data-code-idx="4" />
+              </div>
+              <div class="join-actions-row">
+                <button id="btn-paste-code" class="btn btn-surface" type="button">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="12" height="16" rx="2"/><path d="M16 4V2H6a2 2 0 0 0-2 2v14h2"/></svg>
+                  <span>Einfügen</span>
+                </button>
+                <button id="btn-join-room" class="btn btn-amber join-submit-btn" type="button">Beitreten</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Create Private Room Card -->
+          <div class="surface-card">
+            <div class="setting-block">
+              <span class="setting-title">Privaten Raum erstellen</span>
+              <p class="setting-sub">
+                Starte eine Lobby, lade Freunde per Code oder QR-Code ein und füge auf Wunsch Bots hinzu.
+              </p>
+              <button id="btn-create-room" class="btn btn-surface btn-lg btn-block" type="button">
+                Neuen Raum erstellen
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 4: MULTIPLAYER LOBBY                                           -->
+    <!-- =================================================================== -->
+    <section id="view-lobby" class="view view-page" aria-label="Multiplayer Lobby">
+      <div class="page-shell wide-desktop">
+        <header class="page-header">
+          <button id="btn-lobby-leave" class="btn btn-ghost btn-sm" type="button">Verlassen</button>
+          <h2 class="page-title">Lobby</h2>
+          <span id="lobby-slot-summary" class="setting-badge">1 / 8</span>
+        </header>
+
+        <div class="page-scroll lobby-grid">
+          <div class="lobby-col">
+            <!-- Prominent Room Code Card -->
+            <div class="surface-card room-code-hero">
+              <span class="room-code-kicker">RAUMCODE</span>
+              <strong id="lobby-room-code" class="room-code-display">-----</strong>
+              <div class="room-share-row">
+                <button id="btn-copy-room-code" class="btn btn-surface btn-sm" type="button">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>Kopieren</span>
+                </button>
+                <button id="btn-share-room" class="btn btn-surface btn-sm" type="button">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+                  <span>Teilen</span>
+                </button>
+                <button id="btn-show-qr" class="btn btn-surface btn-sm" type="button">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M19 19h2v2"/></svg>
+                  <span>QR-Code</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Compact Players & + Bot Card -->
+            <div class="surface-card">
+              <div class="setting-head">
+                <span class="setting-title">Spieler</span>
+                <button id="btn-lobby-add-bot" class="btn btn-surface btn-xs" type="button">+ Bot hinzufügen</button>
+              </div>
+              <div id="lobby-slots-list" class="lobby-slots-list"></div>
+              <p id="lobby-start-hint" class="muted-tiny">
+                Mindestens 1 weiterer Mitspieler muss beigetreten sein.
+              </p>
+            </div>
+          </div>
+
+          <div class="lobby-col">
+            <!-- Game Settings Card -->
+            <div class="surface-card">
+              <div class="setting-head">
+                <span class="setting-title">Spielregeln</span>
+                <span id="lobby-host-badge" class="setting-badge">Host</span>
+              </div>
+
+              <div class="preset-row three-col" role="group" aria-label="Lobby Spielende-Vorlagen">
+                <button id="mp-preset-quick" class="preset-btn" type="button">
+                  <strong>Schnell</strong>
+                  <span>50 Punkte</span>
+                </button>
+                <button id="mp-preset-classic" class="preset-btn active" type="button">
+                  <strong>Klassisch</strong>
+                  <span>100 Punkte</span>
+                </button>
+                <button id="mp-preset-custom" class="preset-btn" type="button">
+                  <strong>Eigene</strong>
+                  <span>Punkte / Runden</span>
+                </button>
+              </div>
+
+              <div id="mp-custom-end-wrap" class="custom-end-panel hidden">
+                <div class="seg-control">
+                  <button id="mp-end-points" class="seg-btn active" type="button">Punkte-Limit</button>
+                  <button id="mp-end-rounds" class="seg-btn" type="button">Rundenanzahl</button>
+                </div>
+                <div id="mp-points-control" class="setting-row compact-row">
+                  <span class="setting-sub">Beendet ab mindestens</span>
+                  <div class="stepper">
+                    <button id="mp-points-dec" class="stepper-btn" type="button" aria-label="Weniger Punkte">−</button>
+                    <strong id="mp-points-val" class="stepper-val wide">100 Pkt.</strong>
+                    <button id="mp-points-inc" class="stepper-btn" type="button" aria-label="Mehr Punkte">+</button>
+                  </div>
+                </div>
+                <div id="mp-rounds-control" class="setting-row compact-row hidden">
+                  <span class="setting-sub">Feste Anzahl Runden</span>
+                  <div class="stepper">
+                    <button id="mp-rounds-dec" class="stepper-btn" type="button" aria-label="Weniger Runden">−</button>
+                    <strong id="mp-rounds-val" class="stepper-val wide">5 Runden</strong>
+                    <button id="mp-rounds-inc" class="stepper-btn" type="button" aria-label="Mehr Runden">+</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Collapsed Advanced Room Settings -->
+              <details id="lobby-advanced-details" class="disclosure-card">
+                <summary class="disclosure-summary">
+                  <span>Erweiterte Raumregeln</span>
+                  <span id="lobby-adv-summary" class="muted-tiny">Timer Aus · Freizeit-Bot</span>
+                </summary>
+                <div class="disclosure-body">
+                  <div class="setting-block">
+                    <div class="setting-head">
+                      <span class="muted-tiny">Zug-Timer (optional)</span>
+                      <strong id="mp-timer-val" class="setting-badge">Aus</strong>
+                    </div>
+                    <div id="mp-timer-picker" class="chip-row" role="group" aria-label="Zug-Timer wählen">
+                      <button class="chip-btn active" data-timer="0" type="button">Aus</button>
+                      <button class="chip-btn" data-timer="30" type="button">30s</button>
+                      <button class="chip-btn" data-timer="45" type="button">45s</button>
+                      <button class="chip-btn" data-timer="60" type="button">60s</button>
+                      <button class="chip-btn" data-timer="90" type="button">90s</button>
+                    </div>
+                  </div>
+                  <div class="card-divider"></div>
+                  <div class="setting-block">
+                    <span class="muted-tiny">Ersatz-Bot bei Disconnect (nach 30 s)</span>
+                    <div id="mp-replacement-picker" class="chip-row" role="group" aria-label="Ersatz-Bot Schwierigkeit">
+                      <button class="chip-btn" data-rep="easy" type="button">🌱 Anfänger</button>
+                      <button class="chip-btn active" data-rep="medium" type="button">🎲 Freizeit</button>
+                      <button class="chip-btn" data-rep="tactician" type="button">🎯 Taktiker</button>
+                      <button class="chip-btn" data-rep="hard" type="button">🧠 Profi</button>
+                      <button class="chip-btn" data-rep="expert" type="button">👑 God</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <footer class="sticky-footer">
+          <button id="btn-mp-start" class="btn btn-amber btn-lg btn-block" type="button" disabled>
+            Spiel starten
+          </button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 5: GAME TABLE (100dvh compact table — zero scroll)             -->
+    <!-- =================================================================== -->
+    <section id="view-game" class="view view-table" aria-label="Skyjo Spieltisch">
+      <header class="game-topbar">
+        <div class="game-top-left">
+          <button id="btn-game-exit" class="icon-btn compact" type="button" aria-label="Spiel verlassen" title="Zurück / Verlassen">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <span id="game-round-pill" class="round-pill">Runde 1 · Ziel 100</span>
+        </div>
+        <div class="game-top-right">
+          <button id="btn-game-scoreboard" class="icon-btn compact" type="button" aria-label="Punktestand" title="Punktetabelle">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          </button>
+          <button id="btn-game-rules" class="icon-btn compact" type="button" aria-label="Regeln" title="Spielregeln">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"/><circle cx="12" cy="17.2" r="0.7" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-game-sound" class="icon-btn compact" type="button" aria-label="Ton"></button>
+          <button id="btn-game-theme" class="icon-btn compact" type="button" aria-label="Design"></button>
+        </div>
+      </header>
+
+      <!-- Opponents Compact Strip -->
+      <div id="opponents-strip" class="opponents-strip" aria-label="Mitspieler"></div>
+
+      <!-- Center Table: Single Banner + Overlap-Free 3-Slot Card Stage + Dedicated Action Row -->
+      <div class="center-table">
+        <div id="turn-banner" class="turn-banner">
+          <span id="turn-banner-text">Decke 2 Startkarten auf</span>
+          <span id="turn-timer-pill" class="turn-timer-pill hidden"></span>
+        </div>
+
+        <div id="piles-stage" class="piles-stage">
+          <button id="pile-deck" class="pile-slot" type="button" aria-label="Vom Nachziehstapel ziehen">
+            <div class="skyjo-card card-back pile-card">
+              <div class="card-back-mosaic"><span>SKYJO</span></div>
+            </div>
+            <span class="pile-label">Stapel (<span id="deck-count">150</span>)</span>
+          </button>
+
+          <div id="drawn-spotlight" class="drawn-spotlight hidden" aria-live="polite">
+            <div id="drawn-card-mount" class="drawn-card-mount"></div>
+          </div>
+
+          <button id="pile-discard" class="pile-slot" type="button" aria-label="Von der Ablage nehmen">
+            <div id="discard-card-mount" class="pile-card-mount"></div>
+            <span class="pile-label">Ablage</span>
+          </button>
+        </div>
+
+        <!-- Dedicated overlap-free row for 'Abwerfen & aufdecken' -->
+        <div class="table-action-row">
+          <button id="btn-discard-drawn" class="btn btn-danger btn-sm hidden" type="button">
+            Abwerfen &amp; aufdecken
+          </button>
+        </div>
+      </div>
+
+      <!-- My 4x3 Board -->
+      <div id="my-area" class="my-area">
+        <div class="my-bar">
+          <div class="my-bar-left">
+            <strong id="my-name-label" class="my-name">Du</strong>
+            <span id="my-status-badge" class="mini-badge hidden"></span>
+          </div>
+          <div class="my-bar-right">
+            <span class="score-pill">Offen: <strong id="my-visible-score">0</strong></span>
+            <span class="score-pill">Gesamt: <strong id="my-total-score">0</strong></span>
+          </div>
+        </div>
+        <div id="my-board-grid" class="board-grid" aria-label="Deine 12 Karten"></div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 6: STATISTICS (Dedicated airy full-screen view)                -->
+    <!-- =================================================================== -->
+    <section id="view-stats" class="view view-page" aria-label="Statistik">
+      <div class="page-shell">
+        <header class="page-header">
+          <button id="btn-stats-back" class="icon-btn" type="button" aria-label="Zurück">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 class="page-title">Statistik</h2>
+          <button id="btn-stats-elo-info" class="info-icon-btn" type="button" aria-label="Elo-Infos" title="Wie funktioniert das Elo-Rating?">i</button>
+        </header>
+
+        <div class="page-scroll">
+          <div class="surface-card">
+            <div id="stats-skill-mount"></div>
+          </div>
+
+          <div class="surface-card">
+            <div class="setting-head">
+              <span class="setting-title">Singleplayer-Bilanz</span>
+            </div>
+            <div id="stats-body" class="stats-grid"></div>
+          </div>
+
+          <div class="danger-zone">
+            <button id="btn-reset-stats" class="text-danger-btn" type="button">
+              Statistik &amp; Elo-Rating zurücksetzen
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 7: VISUAL RULES (Full-screen illustrated guide)                -->
+    <!-- =================================================================== -->
+    <section id="view-rules" class="view view-page" aria-label="Spielregeln">
+      <div class="page-shell">
+        <header class="page-header">
+          <button id="btn-rules-back" class="icon-btn" type="button" aria-label="Zurück">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 class="page-title">So funktioniert Skyjo</h2>
+          <span class="header-spacer" aria-hidden="true"></span>
+        </header>
+
+        <div class="page-scroll">
+          <div class="surface-card rules-hero-card">
+            <p class="rules-tagline">Wer am Ende die <strong>wenigsten Punkte</strong> hat, gewinnt.</p>
+            <div class="rules-color-scale" aria-label="Kartenwerte von -2 bis 12">
+              <div class="scale-card val-neg"><span>-2</span></div>
+              <div class="scale-card val-zero"><span>0</span></div>
+              <div class="scale-card val-low"><span>3</span></div>
+              <div class="scale-card val-mid"><span>7</span></div>
+              <div class="scale-card val-high"><span>12</span></div>
+            </div>
+            <div class="rules-scale-caption">
+              <span>Sehr gut (−2 bis 0)</span>
+              <span>Mittel (1–8)</span>
+              <span>Hoch (9–12)</span>
+            </div>
+          </div>
+
+          <div class="surface-card rules-steps-card">
+            <ol class="rules-steps">
+              <li class="rule-step">
+                <span class="rule-num">1</span>
+                <div class="rule-copy">
+                  <strong>2 Karten aufdecken</strong>
+                  <p>Jeder startet mit 12 verdeckten Karten. Decke 2 davon auf — die höchste Summe beginnt.</p>
+                </div>
+              </li>
+              <li class="rule-step">
+                <span class="rule-num">2</span>
+                <div class="rule-copy">
+                  <strong>Karte ziehen</strong>
+                  <p>Nimm entweder die offene Karte von der Ablage oder ziehe verdeckt vom Nachziehstapel.</p>
+                </div>
+              </li>
+              <li class="rule-step">
+                <span class="rule-num">3</span>
+                <div class="rule-copy">
+                  <strong>Tauschen oder abwerfen</strong>
+                  <p>Tausche sie gegen eine deiner Karten (offen oder verdeckt) — oder wirf eine Stapelkarte ab und decke dafür eine verdeckte Karte auf.</p>
+                </div>
+              </li>
+              <li class="rule-step has-visual">
+                <span class="rule-num">4</span>
+                <div class="rule-copy">
+                  <strong>Spalten abräumen</strong>
+                  <p>Liegen 3 gleiche Zahlen offen in einer Spalte übereinander, wird die ganze Spalte auf die Ablage geräumt (0 Punkte!).</p>
+                </div>
+                <div class="rule-col-demo" aria-hidden="true">
+                  <span class="demo-mini-card val-mid">5</span>
+                  <span class="demo-mini-card val-mid">5</span>
+                  <span class="demo-mini-card val-mid">5</span>
+                </div>
+              </li>
+              <li class="rule-step">
+                <span class="rule-num">5</span>
+                <div class="rule-copy">
+                  <strong>Letzter Zug</strong>
+                  <p>Sobald jemand alle 12 Karten offen hat, bekommt jeder andere genau noch einen letzten Zug.</p>
+                </div>
+              </li>
+              <li class="rule-step">
+                <span class="rule-num">6</span>
+                <div class="rule-copy">
+                  <strong>Nicht zu früh beenden</strong>
+                  <p>Wer die Runde beendet, ohne die <strong>echt niedrigste</strong> Rundensumme zu haben, verdoppelt seine positiven Punkte (× 2).</p>
+                </div>
+              </li>
+              <li class="rule-step">
+                <span class="rule-num">7</span>
+                <div class="rule-copy">
+                  <strong>Gewinnen</strong>
+                  <p>Sobald das Punktelimit (z. B. 100) oder die Rundenanzahl erreicht ist, gewinnt die niedrigste Gesamtpunktzahl.</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TOAST (Bottom-positioned, never overlaps header or cards)           -->
+    <!-- =================================================================== -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- =================================================================== -->
+    <!-- STYLED IN-APP MODALS (Zero native confirm/alert dialogs)            -->
+    <!-- =================================================================== -->
+
+    <!-- Edit Player Name Modal -->
+    <div id="modal-name" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-name-title">
+      <div class="modal-sheet compact-sheet">
+        <div class="modal-header">
+          <h3 id="modal-name-title" class="modal-title">Dein Spielername</h3>
+          <button class="icon-btn compact" data-close-modal="modal-name" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <input id="input-player-name" class="text-input" type="text" maxlength="18" placeholder="z. B. Alex" autocomplete="nickname" />
+        <div class="modal-actions">
+          <button class="btn btn-ghost" data-close-modal="modal-name" type="button">Abbrechen</button>
+          <button id="btn-save-name" class="btn btn-amber" type="button">Speichern</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Room QR-Code Modal -->
+    <div id="modal-qr" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-qr-title">
+      <div class="modal-sheet compact-sheet qr-sheet">
+        <div class="modal-header">
+          <div>
+            <h3 id="modal-qr-title" class="modal-title">Per QR-Code beitreten</h3>
+            <p id="modal-qr-subtitle" class="muted-tiny">Kamera draufhalten — öffnet direkt deine Lobby</p>
+          </div>
+          <button class="icon-btn compact" data-close-modal="modal-qr" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <div id="modal-qr-svg" class="qr-box"></div>
+        <strong id="modal-qr-code" class="qr-code-text">-----</strong>
+        <div class="modal-actions full-actions">
+          <button id="btn-qr-copy-link" class="btn btn-amber btn-block" type="button">Einladungslink kopieren</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Leave Game Modal (supports Save & Exit in Singleplayer) -->
+    <div id="modal-leave" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-leave-title">
+      <div class="modal-sheet compact-sheet">
+        <div class="modal-header">
+          <h3 id="modal-leave-title" class="modal-title">Partie verlassen?</h3>
+          <button class="icon-btn compact" data-close-modal="modal-leave" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <p id="modal-leave-desc" class="muted-text"></p>
+        <div id="modal-leave-actions" class="modal-actions stack-actions"></div>
+      </div>
+    </div>
+
+    <!-- Reusable Confirm Modal -->
+    <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-confirm-title">
+      <div class="modal-sheet compact-sheet">
+        <div class="modal-header">
+          <h3 id="modal-confirm-title" class="modal-title">Bestätigen</h3>
+          <button class="icon-btn compact" data-close-modal="modal-confirm" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <p id="modal-confirm-desc" class="muted-text"></p>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" data-close-modal="modal-confirm" type="button">Abbrechen</button>
+          <button id="btn-confirm-ok" class="btn btn-danger" type="button">Bestätigen</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Elo & Bot-Tiers Info Popover Modal -->
+    <div id="modal-info" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-info-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h3 id="modal-info-title" class="modal-title">Bot-Stufen &amp; Elo-Rating</h3>
+          <button class="icon-btn compact" data-close-modal="modal-info" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <div class="info-list">
+          <div class="info-item">
+            <strong>🌱 Anfänger (650)</strong>
+            <p>Macht typische Anfängerfehler und lässt Drillinge öfter liegen — ideal zum entspannten Einstieg.</p>
+          </div>
+          <div class="info-item">
+            <strong>🎲 Freizeit (1000)</strong>
+            <p>Erkennt Drillinge, spielt ruhiger und achtet grob aufs Endspiel.</p>
+          </div>
+          <div class="info-item">
+            <strong>🎯 Taktiker (1250)</strong>
+            <p>Spielt ohne Zufallsfehler, sammelt gezielt hohe Paare für 3er-Spalten und wählt Spalten clever.</p>
+          </div>
+          <div class="info-item">
+            <strong>🧠 Profi (1500)</strong>
+            <p>Volles strategisches Repertoire: rechnet Kartenwahrscheinlichkeiten durch, vermeidet Vorlagen und timed das Endspiel exakt.</p>
+          </div>
+          <div class="info-item">
+            <strong>👑 Godmode (1570 · Endboss)</strong>
+            <p>Rechnet mehrere Züge voraus (3-Ply-Vorausschau) — die härteste Herausforderung.</p>
+          </div>
+          <div class="info-item subtle-note">
+            <strong>✨ Adaptives Elo</strong>
+            <p>Dein Rating startet bei 800 und passt sich nach jeder Singleplayer-Partie fair gegen alle Bots am Tisch an (wie beim Schach).</p>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-amber" data-close-modal="modal-info" type="button">Verstanden</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Opponent Zoom Modal -->
+    <div id="modal-opponent" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-opp-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <div>
+            <h3 id="modal-opp-title" class="modal-title">Spieler</h3>
+            <p id="modal-opp-subtitle" class="muted-tiny"></p>
+          </div>
+          <button class="icon-btn compact" data-close-modal="modal-opponent" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <div id="modal-opp-grid" class="board-grid zoom-grid"></div>
+      </div>
+    </div>
+
+    <!-- Round / Game Over Summary Modal -->
+    <div id="modal-summary" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-summary-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <div>
+            <h3 id="modal-summary-title" class="modal-title">Runde beendet</h3>
+            <p id="modal-summary-subtitle" class="muted-tiny"></p>
+          </div>
+        </div>
+        <div id="modal-summary-body" class="summary-table-wrap"></div>
+        <div id="modal-summary-skill" class="summary-skill-wrap hidden"></div>
+        <div id="modal-summary-actions" class="modal-actions"></div>
+      </div>
+    </div>
+
+    <!-- Scoreboard Modal -->
+    <div id="modal-scoreboard" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sb-title">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h3 id="modal-sb-title" class="modal-title">Punktetabelle</h3>
+          <button class="icon-btn compact" data-close-modal="modal-scoreboard" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <div id="modal-scoreboard-body" class="summary-table-wrap"></div>
+      </div>
+    </div>
+
+    <!-- iOS Install Help Modal -->
+    <div id="modal-ios-install" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-ios-title">
+      <div class="modal-sheet compact-sheet">
+        <div class="modal-header">
+          <h3 id="modal-ios-title" class="modal-title">Als App auf iPhone / iPad</h3>
+          <button class="icon-btn compact" data-close-modal="modal-ios-install" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <ol class="rules-steps compact-steps">
+          <li class="rule-step"><span class="rule-num">1</span><div class="rule-copy"><p>Tippe unten in Safari auf <strong>Teilen</strong>.</p></div></li>
+          <li class="rule-step"><span class="rule-num">2</span><div class="rule-copy"><p>Wähle <strong>„Zum Home-Bildschirm“</strong>.</p></div></li>
+          <li class="rule-step"><span class="rule-num">3</span><div class="rule-copy"><p>Tippe auf <strong>Hinzufügen</strong> — fertig!</p></div></li>
+        </ol>
+        <div class="modal-actions">
+          <button class="btn btn-amber" data-close-modal="modal-ios-install" type="button">Verstanden</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
