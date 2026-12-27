@@ -1,4 +1,4 @@
-const CACHE_NAME = 'skyjo-pwa-v20';
+const CACHE_NAME = 'skyjo-pwa-v21';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -13,9 +13,9 @@ const PRECACHE_ASSETS = [
   '/js/qr.js',
   '/js/stats.js',
   '/js/app.js',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/icon-512-maskable.png',
+  '/icons/icon-192.png?v=2',
+  '/icons/icon-512.png?v=2',
+  '/icons/icon-512-maskable.png?v=2',
 ];
 
 self.addEventListener('install', (event) => {
