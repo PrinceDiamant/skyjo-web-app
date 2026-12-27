@@ -118,8 +118,11 @@ const appState = {
 
   mpRoomCode: null,
   mpWs: null,
+  mpConnState: 'idle', // 'idle' | 'connecting' | 'connected' | 'reconnecting'
   mpReconnectTimer: null,
   mpReconnectAttempt: 0,
+  mpVerifyingSession: false,
+  mpPongTimer: null,
   mpRoom: null,
   mpServerOffsetMs: 0,
   mpTickInterval: null,
@@ -887,6 +890,112 @@ async function joinOnlineRoom(rawCode) {
   }
 }
 
+const MP_RECONNECT_DELAYS_MS = [800, 1500, 2500, 4000, 5000];
+const MP_TERMINAL_CLOSE_CODES = new Set([4001, 4003, 4004]);
+const MP_TERMINAL_ERROR_CODES = new Set(['NO_SESSION', 'ROOM_NOT_FOUND', 'NOT_IN_ROOM']);
+
+function isMpConnected() {
+  return (
+    appState.mpConnState === 'connected' &&
+    Boolean(appState.mpWs && appState.mpWs.readyState === WebSocket.OPEN)
+  );
+}
+
+function setMpConnState(nextState, bannerText = null) {
+  appState.mpConnState = nextState;
+  const banner = $('lobby-conn-banner');
+  const textEl = $('lobby-conn-banner-text');
+  if (banner && textEl) {
+    if (nextState === 'reconnecting') {
+      textEl.textContent = bannerText || 'Verbindung unterbrochen — verbinde neu …';
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+  if (appState.view === 'lobby' && appState.mpRoom) {
+    renderLobby(appState.mpRoom);
+  }
+}
+
+function abortRoomDueToExpiry(message) {
+  appState.mpIntentionalLeave = true;
+  appState.activeRoomFromSession = null;
+  appState.mpRoomCode = null;
+  appState.mpRoom = null;
+  appState.mpReconnectAttempt = 0;
+  appState.mpVerifyingSession = false;
+  clearDeferredBannerTimer();
+  disconnectRoomSocket(false);
+  setMpConnState('idle');
+  closeAllModals();
+  const customWrap = $('mp-custom-end-wrap');
+  if (customWrap) customWrap.dataset.forceOpen = '0';
+  setView('online', { recordPrev: false });
+  if (message) {
+    showToast(message, 3600);
+  }
+}
+
+async function checkRoomActiveOnServer(expectedCode) {
+  if (!navigator.onLine) return { reachable: false, active: true };
+  try {
+    const res = await fetch('/api/session', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) return { reachable: false, active: true };
+    const data = await res.json();
+    const activeCode = (data.activeRoomCode || '').trim().toUpperCase();
+    return { reachable: true, active: activeCode === expectedCode };
+  } catch {
+    return { reachable: false, active: true };
+  }
+}
+
+async function verifyAndRecoverMultiplayerRoom() {
+  if (appState.mode !== 'multi' || !appState.mpRoomCode || appState.mpIntentionalLeave) return;
+  if (appState.mpVerifyingSession) return;
+  const targetCode = appState.mpRoomCode;
+  appState.mpVerifyingSession = true;
+
+  try {
+    const status = await checkRoomActiveOnServer(targetCode);
+    if (appState.mpIntentionalLeave || appState.mpRoomCode !== targetCode) return;
+
+    if (status.reachable && !status.active) {
+      abortRoomDueToExpiry('Dieser Raum existiert nicht mehr.');
+      return;
+    }
+
+    // Room still exists (or network briefly unreachable): verify WebSocket health
+    const ws = appState.mpWs;
+    if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+      clearTimeout(appState.mpReconnectTimer);
+      appState.mpReconnectTimer = null;
+      setMpConnState('reconnecting', 'Verbindung wird wiederhergestellt …');
+      openRoomWebSocket(targetCode);
+    } else if (ws.readyState === WebSocket.OPEN) {
+      // Probe half-open mobile sockets left stale after background suspend
+      clearTimeout(appState.mpPongTimer);
+      try {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        try { ws.close(4000, 'Stale socket'); } catch {}
+        return;
+      }
+      appState.mpPongTimer = setTimeout(() => {
+        appState.mpPongTimer = null;
+        if (appState.mpWs === ws && !appState.mpIntentionalLeave) {
+          try { ws.close(4000, 'Ping timeout'); } catch {}
+        }
+      }, 2500);
+    }
+  } finally {
+    appState.mpVerifyingSession = false;
+  }
+}
+
 function connectToRoom(roomCode) {
   stopSingleplayerTimers();
   clearDeferredBannerTimer();
@@ -897,15 +1006,18 @@ function connectToRoom(roomCode) {
   appState.activeRoomFromSession = roomCode;
   appState.mpIntentionalLeave = false;
   appState.mpReconnectAttempt = 0;
+  appState.mpVerifyingSession = false;
   appState.prevRenderedGame = null;
   appState.prevMyBoardSnap = null;
   appState.shownSummaryKey = null;
   appState.lastFinalRoundShownKey = null;
+  setMpConnState('connecting');
 
   openRoomWebSocket(roomCode);
 }
 
 function openRoomWebSocket(roomCode) {
+  if (appState.mpIntentionalLeave) return;
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${proto}//${window.location.host}/ws?room=${encodeURIComponent(roomCode)}`;
 
@@ -913,11 +1025,14 @@ function openRoomWebSocket(roomCode) {
   appState.mpWs = ws;
 
   ws.addEventListener('open', () => {
-    appState.mpReconnectAttempt = 0;
+    if (appState.mpWs !== ws) return;
+    // Do NOT reset mpReconnectAttempt here — wait until a real room_state confirms
+    // the session & room are valid (prevents 4001/4004 infinite reconnect loops!)
     startMultiplayerTick();
   });
 
   ws.addEventListener('message', (ev) => {
+    if (appState.mpWs !== ws) return;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -925,14 +1040,22 @@ function openRoomWebSocket(roomCode) {
       return;
     }
 
+    if (msg.type === 'pong') {
+      clearTimeout(appState.mpPongTimer);
+      appState.mpPongTimer = null;
+      return;
+    }
+
     if (msg.type === 'error') {
-      showToast(msg.message || 'Fehler im Raum.');
-      if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'NOT_IN_ROOM') {
-        appState.mpIntentionalLeave = true;
-        appState.activeRoomFromSession = null;
-        disconnectRoomSocket(false);
-        setView('home', { recordPrev: false });
+      if (MP_TERMINAL_ERROR_CODES.has(msg.code)) {
+        const text =
+          msg.code === 'NO_SESSION'
+            ? 'Sitzung abgelaufen — dieser Raum existiert nicht mehr.'
+            : msg.message || 'Dieser Raum existiert nicht mehr.';
+        abortRoomDueToExpiry(text);
+        return;
       }
+      showToast(msg.message || 'Fehler im Raum.');
       return;
     }
 
@@ -941,19 +1064,50 @@ function openRoomWebSocket(roomCode) {
     }
   });
 
-  ws.addEventListener('close', () => {
+  ws.addEventListener('close', (ev) => {
     if (appState.mpWs !== ws) return;
     appState.mpWs = null;
+    clearTimeout(appState.mpPongTimer);
+    appState.mpPongTimer = null;
     if (appState.mpIntentionalLeave) return;
 
-    const delay = Math.min(4000, 600 + appState.mpReconnectAttempt * 600);
-    appState.mpReconnectAttempt++;
-    showToast('Verbindung unterbrochen – verbinde neu ...', 2000);
+    // Immediate terminal stop on expired session / missing room close codes
+    if (MP_TERMINAL_CLOSE_CODES.has(ev.code)) {
+      const msg =
+        ev.code === 4001
+          ? 'Sitzung abgelaufen — dieser Raum existiert nicht mehr.'
+          : 'Dieser Raum existiert nicht mehr.';
+      abortRoomDueToExpiry(msg);
+      return;
+    }
+
+    const attempt = appState.mpReconnectAttempt;
+    if (attempt >= MP_RECONNECT_DELAYS_MS.length) {
+      abortRoomDueToExpiry('Verbindung zum Raum verloren. Bitte neu verbinden.');
+      return;
+    }
+
+    const delay = MP_RECONNECT_DELAYS_MS[attempt];
+    appState.mpReconnectAttempt = attempt + 1;
+    setMpConnState(
+      'reconnecting',
+      `Verbindung unterbrochen — verbinde neu (${appState.mpReconnectAttempt}/${MP_RECONNECT_DELAYS_MS.length}) …`
+    );
+
     clearTimeout(appState.mpReconnectTimer);
-    appState.mpReconnectTimer = setTimeout(() => {
-      if (!appState.mpIntentionalLeave && appState.mpRoomCode) {
-        openRoomWebSocket(appState.mpRoomCode);
+    appState.mpReconnectTimer = setTimeout(async () => {
+      appState.mpReconnectTimer = null;
+      if (appState.mpIntentionalLeave || !appState.mpRoomCode) return;
+
+      // Before retrying (especially after mobile background), confirm the room still exists
+      const targetCode = appState.mpRoomCode;
+      const check = await checkRoomActiveOnServer(targetCode);
+      if (appState.mpIntentionalLeave || appState.mpRoomCode !== targetCode) return;
+      if (check.reachable && !check.active) {
+        abortRoomDueToExpiry('Dieser Raum existiert nicht mehr.');
+        return;
       }
+      openRoomWebSocket(targetCode);
     }, delay);
   });
 }
@@ -961,6 +1115,8 @@ function openRoomWebSocket(roomCode) {
 function disconnectRoomSocket(sendLeave = true) {
   clearTimeout(appState.mpReconnectTimer);
   appState.mpReconnectTimer = null;
+  clearTimeout(appState.mpPongTimer);
+  appState.mpPongTimer = null;
   if (appState.mpTickInterval) {
     clearInterval(appState.mpTickInterval);
     appState.mpTickInterval = null;
@@ -980,10 +1136,10 @@ function disconnectRoomSocket(sendLeave = true) {
 }
 
 function sendMpMessage(payload) {
-  if (appState.mpWs && appState.mpWs.readyState === WebSocket.OPEN) {
+  if (isMpConnected()) {
     appState.mpWs.send(JSON.stringify(payload));
   } else {
-    showToast('Verbindung wird wiederhergestellt ...');
+    showToast('Keine Verbindung zum Server — bitte warten oder Raum verlassen.');
   }
 }
 
@@ -1020,6 +1176,18 @@ function nowServer() {
 }
 
 function handleMultiplayerRoomState(roomMsg) {
+  // Confirmed live room state -> connection is healthy, reset reconnect counter!
+  appState.mpReconnectAttempt = 0;
+  clearTimeout(appState.mpReconnectTimer);
+  appState.mpReconnectTimer = null;
+  const wasReconnecting = appState.mpConnState === 'reconnecting';
+  appState.mpConnState = 'connected';
+  const connBanner = $('lobby-conn-banner');
+  if (connBanner) connBanner.classList.add('hidden');
+  if (wasReconnecting) {
+    showToast('Verbindung wiederhergestellt.', 1800);
+  }
+
   if (typeof roomMsg.serverTime === 'number') {
     appState.mpServerOffsetMs = roomMsg.serverTime - Date.now();
   }
@@ -1169,6 +1337,8 @@ function updateLobbyHumanRow(row, slot, room) {
 
 function renderLobby(room) {
   const isHost = room.isHost;
+  const connected = isMpConnected();
+  const canEdit = isHost && connected;
   const s = room.settings;
   const lobby = room.lobby;
 
@@ -1178,7 +1348,7 @@ function renderLobby(room) {
 
   const addBotBtn = $('btn-lobby-add-bot');
   addBotBtn.classList.toggle('hidden', !isHost);
-  addBotBtn.disabled = !isHost || !lobby.canAddBot;
+  addBotBtn.disabled = !canEdit || !lobby.canAddBot;
 
   // In-place keyed DOM reconciliation so open native <select> popups on mobile
   // are NEVER detached or closed by background lobby updates!
@@ -1229,6 +1399,13 @@ function renderLobby(room) {
           if (pill) pill.textContent = `${tier.emoji} ${tier.label}`;
         }
       }
+      // Keep bot controls visibly disabled while reconnecting
+      if (isHost) {
+        const sel = row.querySelector('select.compact-select');
+        if (sel) sel.disabled = !canEdit;
+        const rmBtn = row.querySelector('.bot-remove-btn');
+        if (rmBtn) rmBtn.disabled = !canEdit;
+      }
     }
     orderedRows.push(row);
   }
@@ -1258,47 +1435,51 @@ function renderLobby(room) {
   mpQuick.classList.toggle('active', isQuick);
   mpClassic.classList.toggle('active', isClassic);
   mpCustom.classList.toggle('active', isCustom || $('mp-custom-end-wrap').dataset.forceOpen === '1');
-  mpQuick.disabled = !isHost;
-  mpClassic.disabled = !isHost;
-  mpCustom.disabled = !isHost;
+  mpQuick.disabled = !canEdit;
+  mpClassic.disabled = !canEdit;
+  mpCustom.disabled = !canEdit;
 
   const showCustom = isCustom || $('mp-custom-end-wrap').dataset.forceOpen === '1';
   $('mp-custom-end-wrap').classList.toggle('hidden', !showCustom);
 
   $('mp-end-points').classList.toggle('active', s.endMode === 'points');
   $('mp-end-rounds').classList.toggle('active', s.endMode === 'rounds');
-  $('mp-end-points').disabled = !isHost;
-  $('mp-end-rounds').disabled = !isHost;
+  $('mp-end-points').disabled = !canEdit;
+  $('mp-end-rounds').disabled = !canEdit;
 
   $('mp-points-control').classList.toggle('hidden', s.endMode !== 'points');
   $('mp-rounds-control').classList.toggle('hidden', s.endMode !== 'rounds');
   $('mp-points-val').textContent = `${s.targetPoints} Pkt.`;
-  $('mp-points-dec').disabled = !isHost || s.targetPoints <= 50;
-  $('mp-points-inc').disabled = !isHost || s.targetPoints >= 200;
+  $('mp-points-dec').disabled = !canEdit || s.targetPoints <= 50;
+  $('mp-points-inc').disabled = !canEdit || s.targetPoints >= 200;
 
   $('mp-rounds-val').textContent = s.targetRounds === 1 ? '1 Runde' : `${s.targetRounds} Runden`;
-  $('mp-rounds-dec').disabled = !isHost || s.targetRounds <= 1;
-  $('mp-rounds-inc').disabled = !isHost || s.targetRounds >= 15;
+  $('mp-rounds-dec').disabled = !canEdit || s.targetRounds <= 1;
+  $('mp-rounds-inc').disabled = !canEdit || s.targetRounds >= 15;
 
   // Advanced Room Rules (Turn Timer + Unified Disconnect Replacement Bot)
   const timerLabel = s.turnTimerSeconds > 0 ? `${s.turnTimerSeconds}s` : 'Aus';
   $('mp-timer-val').textContent = timerLabel;
   document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.timer) === s.turnTimerSeconds);
-    btn.disabled = !isHost;
+    btn.disabled = !canEdit;
   });
 
   const repTier = mapDifficultyToUnifiedTier(s.replacementBotDifficulty);
   document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.rep === repTier.tag);
-    btn.disabled = !isHost;
+    btn.disabled = !canEdit;
   });
   $('lobby-adv-summary').textContent = `Timer ${timerLabel} · ${repTier.label}-Bot`;
 
   // Start button & status hint
   const startBtn = $('btn-mp-start');
   const hint = $('lobby-start-hint');
-  if (isHost) {
+  if (!connected) {
+    startBtn.disabled = true;
+    startBtn.textContent = 'Verbindung wird geprüft …';
+    hint.textContent = 'Warte auf Serververbindung — oder tippe oben links auf „Verlassen“.';
+  } else if (isHost) {
     startBtn.disabled = !lobby.canStart;
     startBtn.textContent = lobby.canStart ? 'Spiel starten' : 'Warte auf Mitspieler ...';
     hint.textContent = lobby.canStart
@@ -2039,8 +2220,13 @@ function leaveMultiplayerRoom() {
   appState.activeRoomFromSession = null;
   appState.mpRoomCode = null;
   appState.mpRoom = null;
+  appState.mpReconnectAttempt = 0;
+  appState.mpVerifyingSession = false;
   clearDeferredBannerTimer();
   disconnectRoomSocket(true);
+  setMpConnState('idle');
+  const customWrap = $('mp-custom-end-wrap');
+  if (customWrap) customWrap.dataset.forceOpen = '0';
   closeAllModals();
   setView('home', { recordPrev: false });
 }
@@ -2352,18 +2538,25 @@ function bindEvents() {
     openQrModal();
   });
   $('btn-qr-copy-link').addEventListener('click', async () => {
+    const btn = $('btn-qr-copy-link');
     try {
       await navigator.clipboard.writeText(getLobbyInviteUrl());
-      showToast('Einladungslink kopiert!');
+      btn.textContent = '✓ Link kopiert!';
+      setTimeout(() => {
+        if (btn) btn.textContent = 'Einladungslink kopieren';
+      }, 1800);
     } catch {
-      showToast(`Raumcode: ${appState.mpRoomCode}`);
+      btn.textContent = `Code: ${appState.mpRoomCode || ''}`;
+      setTimeout(() => {
+        if (btn) btn.textContent = 'Einladungslink kopieren';
+      }, 2200);
     }
   });
 
   // Lobby explicit + Bot button
   $('btn-lobby-add-bot').addEventListener('click', () => {
     const room = appState.mpRoom;
-    if (!room || !room.isHost || !room.lobby.canAddBot) return;
+    if (!isMpConnected() || !room || !room.isHost || !room.lobby.canAddBot) return;
     sound.playTap();
     const diffs = [...(room.settings.botSlotDifficulties || []), 'medium'];
     sendMpMessage({
@@ -2372,53 +2565,67 @@ function bindEvents() {
     });
   });
 
-  // Lobby rule presets & custom steppers
+  // Lobby rule presets & custom steppers (strictly gated on active connection!)
   $('mp-preset-quick').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     $('mp-custom-end-wrap').dataset.forceOpen = '0';
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: 50 } });
   });
   $('mp-preset-classic').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     $('mp-custom-end-wrap').dataset.forceOpen = '0';
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: 100 } });
   });
   $('mp-preset-custom').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     $('mp-custom-end-wrap').dataset.forceOpen = '1';
     if (appState.mpRoom) renderLobby(appState.mpRoom);
   });
   $('mp-end-points').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'points' } });
   });
   $('mp-end-rounds').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds' } });
   });
   $('mp-points-dec').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     const cur = appState.mpRoom?.settings?.targetPoints ?? 100;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: Math.max(50, cur - 5) } });
   });
   $('mp-points-inc').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     const cur = appState.mpRoom?.settings?.targetPoints ?? 100;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'points', targetPoints: Math.min(200, cur + 5) } });
   });
   $('mp-rounds-dec').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     const cur = appState.mpRoom?.settings?.targetRounds ?? 5;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds', targetRounds: Math.max(1, cur - 1) } });
   });
   $('mp-rounds-inc').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
     const cur = appState.mpRoom?.settings?.targetRounds ?? 5;
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds', targetRounds: Math.min(15, cur + 1) } });
   });
 
   document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!isMpConnected() || !appState.mpRoom?.isHost) return;
       sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: Number(btn.dataset.timer) } });
     });
   });
   document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!isMpConnected() || !appState.mpRoom?.isHost) return;
       sendMpMessage({ type: 'update_settings', settings: { replacementBotDifficulty: btn.dataset.rep } });
     });
   });
-  $('btn-mp-start').addEventListener('click', () => sendMpMessage({ type: 'start_game' }));
+  $('btn-mp-start').addEventListener('click', () => {
+    if (!isMpConnected()) return;
+    sendMpMessage({ type: 'start_game' });
+  });
 
   // Game Table Actions
   $('pile-deck').addEventListener('click', () => dispatchPlayerAction({ type: 'draw_deck' }));
@@ -2472,8 +2679,27 @@ function bindEvents() {
     });
   });
 
-  window.addEventListener('online', updateOnlineIndicator);
-  window.addEventListener('offline', updateOnlineIndicator);
+  // Mobile lifecycle & network recovery (check room once on resume instead of infinite ping-pong!)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      verifyAndRecoverMultiplayerRoom();
+    }
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      verifyAndRecoverMultiplayerRoom();
+    }
+  });
+  window.addEventListener('online', () => {
+    updateOnlineIndicator();
+    verifyAndRecoverMultiplayerRoom();
+  });
+  window.addEventListener('offline', () => {
+    updateOnlineIndicator();
+    if (appState.mode === 'multi' && appState.mpRoomCode && !appState.mpIntentionalLeave) {
+      setMpConnState('reconnecting', 'Offline — warte auf Internetverbindung …');
+    }
+  });
 }
 
 function init() {
