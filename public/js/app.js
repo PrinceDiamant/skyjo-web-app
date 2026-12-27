@@ -992,11 +992,27 @@ function startMultiplayerTick() {
   appState.mpTickInterval = setInterval(() => {
     if (!appState.mpRoom) return;
     if (appState.view === 'lobby') {
-      renderLobby(appState.mpRoom);
+      updateLobbyCountdowns(appState.mpRoom);
     } else if (appState.view === 'game' && appState.mpRoom.game) {
       updateMultiplayerCountdowns(appState.mpRoom);
     }
   }, 1000);
+}
+
+function updateLobbyCountdowns(room) {
+  const slots = room?.lobby?.slots;
+  if (!Array.isArray(slots)) return;
+  for (const slot of slots) {
+    if (slot.type === 'human' && !slot.connected && slot.rejoinDeadline) {
+      const pill = document.querySelector(
+        `#lobby-slots-list [data-rejoin-player-id="${CSS.escape(slot.playerId)}"]`
+      );
+      if (pill) {
+        const secs = Math.max(0, Math.ceil((slot.rejoinDeadline - nowServer()) / 1000));
+        pill.textContent = `Reconnect ${secs}s`;
+      }
+    }
+  }
 }
 
 function nowServer() {
@@ -1060,6 +1076,97 @@ function getLobbyInviteUrl() {
   return `${window.location.origin}/?room=${encodeURIComponent(code)}`;
 }
 
+function createLobbyBotRow(slot, isHost) {
+  const row = document.createElement('div');
+  row.className = 'lobby-slot-row';
+  row.dataset.slotKey = `bot:${slot.botSlotIndex}:${isHost ? 'h' : 'g'}`;
+  row.dataset.botSlotIndex = String(slot.botSlotIndex);
+
+  const left = document.createElement('div');
+  left.className = 'lobby-slot-left';
+  left.innerHTML = `
+    <span class="slot-avatar bot-avatar">🤖</span>
+    <span class="lobby-slot-name"></span>
+  `;
+  left.querySelector('.lobby-slot-name').textContent = slot.name;
+
+  const right = document.createElement('div');
+  right.className = 'lobby-slot-right';
+
+  const tier = mapDifficultyToUnifiedTier(slot.difficulty);
+  if (isHost) {
+    const sel = document.createElement('select');
+    sel.className = 'compact-select';
+    sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
+    for (const t of UNIFIED_BOT_TIERS) {
+      const opt = document.createElement('option');
+      opt.value = t.tag;
+      opt.textContent = `${t.emoji} ${t.label}`;
+      if (t.tag === tier.tag) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', () => {
+      const curRoom = appState.mpRoom;
+      if (!curRoom) return;
+      const idx = Number(row.dataset.botSlotIndex);
+      const diffs = [...(curRoom.settings.botSlotDifficulties || [])];
+      diffs[idx] = sel.value;
+      sendMpMessage({
+        type: 'update_settings',
+        settings: { botCount: curRoom.lobby.botCount, botSlotDifficulties: diffs },
+      });
+    });
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'bot-remove-btn';
+    rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
+    rmBtn.textContent = '✕';
+    rmBtn.addEventListener('click', () => {
+      const curRoom = appState.mpRoom;
+      if (!curRoom) return;
+      const idx = Number(row.dataset.botSlotIndex);
+      const diffs = [...(curRoom.settings.botSlotDifficulties || [])];
+      diffs.splice(idx, 1);
+      sendMpMessage({
+        type: 'update_settings',
+        settings: { botCount: Math.max(0, curRoom.lobby.botCount - 1), botSlotDifficulties: diffs },
+      });
+    });
+
+    right.appendChild(sel);
+    right.appendChild(rmBtn);
+  } else {
+    const pill = document.createElement('span');
+    pill.className = 'role-pill';
+    pill.textContent = `${tier.emoji} ${tier.label}`;
+    right.appendChild(pill);
+  }
+
+  row.appendChild(left);
+  row.appendChild(right);
+  return row;
+}
+
+function updateLobbyHumanRow(row, slot, room) {
+  const initial = (slot.name || 'S').trim().charAt(0).toUpperCase();
+  const isMe = slot.playerId === room.myPlayerId;
+  let pillHtml = '<span class="role-pill">Bereit</span>';
+  if (slot.isHost) {
+    pillHtml = '<span class="role-pill host">Host</span>';
+  } else if (!slot.connected && slot.rejoinDeadline) {
+    const secs = Math.max(0, Math.ceil((slot.rejoinDeadline - nowServer()) / 1000));
+    pillHtml = `<span class="role-pill rejoin" data-rejoin-player-id="${escapeHtml(slot.playerId)}">Reconnect ${secs}s</span>`;
+  }
+  row.innerHTML = `
+    <div class="lobby-slot-left">
+      <span class="slot-avatar">${escapeHtml(initial)}</span>
+      <span class="lobby-slot-name">${formatPlayerNameWithSelf(slot.name, isMe)}</span>
+    </div>
+    <div class="lobby-slot-right">${pillHtml}</div>
+  `;
+}
+
 function renderLobby(room) {
   const isHost = room.isHost;
   const s = room.settings;
@@ -1073,87 +1180,71 @@ function renderLobby(room) {
   addBotBtn.classList.toggle('hidden', !isHost);
   addBotBtn.disabled = !isHost || !lobby.canAddBot;
 
-  // Compact Player & Explicit Bot Slots
+  // In-place keyed DOM reconciliation so open native <select> popups on mobile
+  // are NEVER detached or closed by background lobby updates!
   const list = $('lobby-slots-list');
-  list.innerHTML = '';
+  const existingByKey = new Map();
+  for (const child of Array.from(list.children)) {
+    if (child.dataset.slotKey) existingByKey.set(child.dataset.slotKey, child);
+  }
+
+  const desiredKeys = new Set();
+  const orderedRows = [];
+
   for (const slot of lobby.slots) {
-    const row = document.createElement('div');
-    row.className = 'lobby-slot-row';
+    const key =
+      slot.type === 'human'
+        ? `human:${slot.playerId}`
+        : `bot:${slot.botSlotIndex}:${isHost ? 'h' : 'g'}`;
+    desiredKeys.add(key);
 
+    let row = existingByKey.get(key);
     if (slot.type === 'human') {
-      const initial = (slot.name || 'S').trim().charAt(0).toUpperCase();
-      const isMe = slot.playerId === room.myPlayerId;
-      let pillHtml = '<span class="role-pill">Bereit</span>';
-      if (slot.isHost) {
-        pillHtml = '<span class="role-pill host">Host</span>';
-      } else if (!slot.connected && slot.rejoinDeadline) {
-        const secs = Math.max(0, Math.ceil((slot.rejoinDeadline - nowServer()) / 1000));
-        pillHtml = `<span class="role-pill rejoin">Reconnect ${secs}s</span>`;
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'lobby-slot-row';
+        row.dataset.slotKey = key;
       }
-      row.innerHTML = `
-        <div class="lobby-slot-left">
-          <span class="slot-avatar">${escapeHtml(initial)}</span>
-          <span class="lobby-slot-name">${formatPlayerNameWithSelf(slot.name, isMe)}</span>
-        </div>
-        <div class="lobby-slot-right">${pillHtml}</div>
-      `;
+      updateLobbyHumanRow(row, slot, room);
     } else {
-      const left = document.createElement('div');
-      left.className = 'lobby-slot-left';
-      left.innerHTML = `
-        <span class="slot-avatar bot-avatar">🤖</span>
-        <span class="lobby-slot-name">${escapeHtml(slot.name)}</span>
-      `;
-
-      const right = document.createElement('div');
-      right.className = 'lobby-slot-right';
-
-      const tier = mapDifficultyToUnifiedTier(slot.difficulty);
-      if (isHost) {
-        const sel = document.createElement('select');
-        sel.className = 'compact-select';
-        sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
-        for (const t of UNIFIED_BOT_TIERS) {
-          const opt = document.createElement('option');
-          opt.value = t.tag;
-          opt.textContent = `${t.emoji} ${t.label}`;
-          if (t.tag === tier.tag) opt.selected = true;
-          sel.appendChild(opt);
-        }
-        sel.addEventListener('change', () => {
-          const diffs = [...(s.botSlotDifficulties || [])];
-          diffs[slot.botSlotIndex] = sel.value;
-          sendMpMessage({
-            type: 'update_settings',
-            settings: { botCount: lobby.botCount, botSlotDifficulties: diffs },
-          });
-        });
-
-        const rmBtn = document.createElement('button');
-        rmBtn.type = 'button';
-        rmBtn.className = 'bot-remove-btn';
-        rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
-        rmBtn.textContent = '✕';
-        rmBtn.addEventListener('click', () => {
-          const diffs = [...(s.botSlotDifficulties || [])];
-          diffs.splice(slot.botSlotIndex, 1);
-          sendMpMessage({
-            type: 'update_settings',
-            settings: { botCount: Math.max(0, lobby.botCount - 1), botSlotDifficulties: diffs },
-          });
-        });
-
-        right.appendChild(sel);
-        right.appendChild(rmBtn);
+      if (!row) {
+        row = createLobbyBotRow(slot, isHost);
       } else {
-        right.innerHTML = `<span class="role-pill">${tier.emoji} ${tier.label}</span>`;
+        row.dataset.botSlotIndex = String(slot.botSlotIndex);
+        const nameEl = row.querySelector('.lobby-slot-name');
+        if (nameEl && nameEl.textContent !== slot.name) {
+          nameEl.textContent = slot.name;
+        }
+        const tier = mapDifficultyToUnifiedTier(slot.difficulty);
+        if (isHost) {
+          const sel = row.querySelector('select.compact-select');
+          if (sel && document.activeElement !== sel && sel.value !== tier.tag) {
+            sel.value = tier.tag;
+          }
+          if (sel) sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
+          const rmBtn = row.querySelector('.bot-remove-btn');
+          if (rmBtn) rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
+        } else {
+          const pill = row.querySelector('.role-pill');
+          if (pill) pill.textContent = `${tier.emoji} ${tier.label}`;
+        }
       }
-
-      row.appendChild(left);
-      row.appendChild(right);
     }
+    orderedRows.push(row);
+  }
 
-    list.appendChild(row);
+  // Remove obsolete rows first
+  for (const [key, node] of existingByKey.entries()) {
+    if (!desiredKeys.has(key)) node.remove();
+  }
+
+  // Sync order using minimal insertBefore calls (never moves an already-positioned focused row!)
+  for (let i = 0; i < orderedRows.length; i++) {
+    const desired = orderedRows[i];
+    const currentAtPos = list.children[i];
+    if (currentAtPos !== desired) {
+      list.insertBefore(desired, currentAtPos || null);
+    }
   }
 
   // Rule Presets (Quick 50 / Classic 100 / Custom)
@@ -1616,8 +1707,12 @@ function updateMultiplayerCountdowns(mpRoom) {
   } else {
     timerPill.classList.add('hidden');
   }
-  const myId = mpRoom.myPlayerId;
-  renderOpponents(game, myId, mpRoom);
+  const hasRejoiningOpp = Object.values(mpRoom.playerMeta || {}).some(
+    (m) => m && !m.connected && m.rejoinDeadline
+  );
+  if (hasRejoiningOpp) {
+    renderOpponents(game, mpRoom.myPlayerId, mpRoom);
+  }
 }
 
 function dispatchPlayerAction(action) {
