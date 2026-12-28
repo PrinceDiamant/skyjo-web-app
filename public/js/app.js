@@ -1637,7 +1637,9 @@ function renderGameTable(game, mpRoom) {
   }
 
   // Round over / Game over summary modal
-  if (game.phase === PHASES.ROUND_OVER || game.phase === PHASES.GAME_OVER) {
+  const isRoundDone = game.phase === PHASES.ROUND_OVER || game.phase === PHASES.GAME_OVER;
+  $('btn-show-summary').classList.toggle('hidden', !isRoundDone);
+  if (isRoundDone) {
     const key = `${game.phase}:${game.roundNumber}`;
     if (appState.shownSummaryKey !== key) {
       appState.shownSummaryKey = key;
@@ -2676,6 +2678,16 @@ function bindEvents() {
   $('pile-discard').addEventListener('click', () => dispatchPlayerAction({ type: 'draw_discard' }));
   $('btn-discard-drawn').addEventListener('click', () => dispatchPlayerAction({ type: 'discard_drawn' }));
 
+  $('btn-show-summary').addEventListener('click', () => {
+    sound.playTap();
+    // Re-render: ready counts may have changed while the panel was hidden
+    renderSummaryModal(
+      appState.currentViewState,
+      appState.mpRoom,
+      appState.mode === 'multi' ? appState.mpRoom?.myPlayerId : 'me'
+    );
+    openModal('modal-summary');
+  });
   $('btn-game-exit').addEventListener('click', () => {
     sound.playTap();
     openLeaveGameModal();
