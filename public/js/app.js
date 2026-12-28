@@ -55,11 +55,12 @@ const THEME_KEY = 'skyjo_theme_v2';
 const NAME_KEY = 'skyjo_player_name_v1';
 const SP_CFG_KEY = 'skyjo_sp_config_v2';
 
-// Unified 5-tier scale used consistently in Singleplayer, Lobby Bots & Disconnect Replacement
+// Unified 6-tier scale used consistently in Singleplayer, Lobby Bots & Disconnect Replacement
 const UNIFIED_BOT_TIERS = [
   { tag: 'easy', elo: 650, emoji: '🌱', label: 'Anfänger' },
   { tag: 'medium', elo: 1000, emoji: '🎲', label: 'Freizeit' },
   { tag: 'tactician', elo: 1250, emoji: '🎯', label: 'Taktiker' },
+  { tag: 'elo:1375', elo: 1375, emoji: '🧩', label: 'Stratege' },
   { tag: 'hard', elo: 1500, emoji: '🧠', label: 'Profi' },
   { tag: 'expert', elo: ELO_GODMODE, emoji: '👑', label: 'Godmode' },
 ];
@@ -289,12 +290,13 @@ function renderBackCardMarkup(extraClass = '') {
 
 function mapDifficultyToUnifiedTier(diff) {
   const norm = normalizeDifficultyTag(diff);
-  if (norm === 'expert') return UNIFIED_BOT_TIERS[4];
+  if (norm === 'expert') return UNIFIED_BOT_TIERS[5];
   const elo = difficultyToElo(norm);
   if (elo <= 825) return UNIFIED_BOT_TIERS[0];
   if (elo <= 1125) return UNIFIED_BOT_TIERS[1];
-  if (elo <= 1375) return UNIFIED_BOT_TIERS[2];
-  return UNIFIED_BOT_TIERS[3];
+  if (elo <= 1312) return UNIFIED_BOT_TIERS[2];
+  if (elo <= 1437) return UNIFIED_BOT_TIERS[3];
+  return UNIFIED_BOT_TIERS[4];
 }
 
 function formatBotShortLabel(diff) {
