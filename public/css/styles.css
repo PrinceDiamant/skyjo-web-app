@@ -2696,6 +2696,54 @@ html[data-theme='light'] .qr-code-text {
   color: var(--danger);
 }
 
+/* Settings sheet and table colours */
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-list .chip-btn {
+  flex: 1;
+  min-height: 44px;
+  font-size: 14px;
+}
+.settings-list .clean-range {
+  width: 100%;
+}
+html[data-table='wald'] { --h: 155; }
+html[data-table='nacht'] { --h: 262; }
+html[data-table='beere'] { --h: 350; }
+html[data-table]:not([data-table='petrol']) {
+  --bg-app: oklch(0.24 0.04 var(--h));
+  --bg-radial-top: oklch(0.34 0.05 var(--h));
+  --bg-radial-bottom: oklch(0.2 0.035 var(--h));
+  --bg-surface: oklch(0.3 0.045 var(--h));
+  --bg-surface-2: oklch(0.35 0.05 var(--h));
+  --bg-surface-hover: oklch(0.4 0.055 var(--h));
+  --bg-elevated: oklch(0.275 0.04 var(--h));
+  --bg-input: oklch(0.255 0.035 var(--h));
+  --text-muted: oklch(0.76 0.03 var(--h));
+  --text-faint: oklch(0.64 0.04 var(--h));
+  --mini-hidden-bg: oklch(0.42 0.06 var(--h));
+}
+html[data-theme='light'][data-table]:not([data-table='petrol']) {
+  --bg-app: oklch(0.79 0.036 var(--h));
+  --bg-radial-top: oklch(0.82 0.034 var(--h));
+  --bg-radial-bottom: oklch(0.75 0.038 var(--h));
+  --bg-surface: oklch(0.885 0.02 var(--h));
+  --bg-surface-2: oklch(0.845 0.026 var(--h));
+  --bg-surface-hover: oklch(0.81 0.03 var(--h));
+  --bg-elevated: oklch(0.87 0.022 var(--h));
+  --bg-input: oklch(0.92 0.014 var(--h));
+  --text-main: oklch(0.24 0.035 var(--h));
+  --text-muted: oklch(0.37 0.04 var(--h));
+  --text-faint: oklch(0.43 0.04 var(--h));
+  --mini-hidden-bg: oklch(0.5 0.062 var(--h));
+}
+html[data-table]:not([data-table='petrol']) .page-header {
+  background: var(--bg-app);
+}
+
 /* ==========================================================================
    RESPONSIVE BREAKPOINTS (Tablet >= 640px & Desktop >= 960px)
    ========================================================================== */

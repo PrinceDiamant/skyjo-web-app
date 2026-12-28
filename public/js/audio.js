@@ -2,34 +2,42 @@
  * Synthesized tactile sound effects & mobile haptic feedback (100% offline, zero external assets).
  */
 
-const STORAGE_KEY = 'skyjo_sound_enabled';
+const LEGACY_KEY = 'skyjo_sound_enabled'; // old on/off switch for sound and vibration
+const VOLUME_KEY = 'skyjo_volume';
+const VIBRATION_KEY = 'skyjo_vibration';
 
 class SoundManager {
   constructor() {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    this.enabled = saved === null ? true : saved === 'true';
+    const wasOn = localStorage.getItem(LEGACY_KEY) !== 'false';
+    const volume = parseFloat(localStorage.getItem(VOLUME_KEY));
+    this.volume = volume >= 0 && volume <= 1 ? volume : wasOn ? 1 : 0;
+    this.vibration = (localStorage.getItem(VIBRATION_KEY) ?? String(wasOn)) === 'true';
     this.ctx = null;
+    this.master = null;
   }
 
-  isEnabled() {
-    return this.enabled;
+  setVolume(volume) {
+    this.volume = volume;
+    localStorage.setItem(VOLUME_KEY, String(volume));
+    if (this.master) this.master.gain.value = volume;
   }
 
-  toggle() {
-    this.enabled = !this.enabled;
-    localStorage.setItem(STORAGE_KEY, String(this.enabled));
-    if (this.enabled) {
-      this.playTap();
-    }
-    return this.enabled;
+  setVibration(on) {
+    this.vibration = on;
+    localStorage.setItem(VIBRATION_KEY, String(on));
   }
 
   _ensureContext() {
-    if (!this.enabled) return null;
+    if (!this.volume) return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.volume;
+      this.master.connect(this.ctx.destination);
+      // Every sound connects to ctx.destination, so route that through the volume
+      Object.defineProperty(this.ctx, 'destination', { value: this.master });
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -38,7 +46,7 @@ class SoundManager {
   }
 
   vibrate(pattern) {
-    if (!this.enabled) return;
+    if (!this.vibration) return;
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
         navigator.vibrate(pattern);
