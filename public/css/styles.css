@@ -70,48 +70,53 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Warm Linen & Forest Light Theme (high contrast, zero dark-on-dark bugs) */
+/* Daylight Table Light Theme: mid-tone petrol table, bright surfaces, dark ink */
 html[data-theme='light'] {
-  --bg-app: #f3f0e7;
-  --bg-radial-top: #fbf9f3;
-  --bg-radial-bottom: #e8e3d6;
-  --bg-surface: #ffffff;
-  --bg-surface-2: #f4f1e8;
-  --bg-surface-hover: #ebe6d9;
-  --bg-elevated: #faf8f2;
-  --bg-input: #f7f4ec;
-  --border-subtle: rgba(16, 48, 51, 0.11);
-  --border-strong: rgba(16, 48, 51, 0.22);
+  --bg-app: #a0c1c4;
+  --bg-radial-top: #aac9cc;
+  --bg-radial-bottom: #94b6b9;
+  --bg-surface: #c9dcde;
+  --bg-surface-2: #b9d0d2;
+  --bg-surface-hover: #abc6c9;
+  --bg-elevated: #c2d7d9;
+  --bg-input: #dae7e8;
+  --border-subtle: rgba(16, 48, 51, 0.2);
+  --border-strong: rgba(16, 48, 51, 0.38);
 
-  --text-main: #112e31;
-  --text-muted: #4b686b;
-  --text-faint: #708a8d;
+  --text-main: #0c2427;
+  --text-muted: #24474b;
+  --text-faint: #35575b;
 
-  --amber: #f0b824;
-  --amber-hover: #e2aa16;
-  --amber-ink: #112224;
-  --amber-soft: rgba(240, 184, 36, 0.2);
-  --amber-border: rgba(206, 148, 12, 0.55);
+  --amber: #f6c445;
+  --amber-hover: #eeb52a;
+  --amber-ink: #1d1a10;
+  --amber-soft: rgba(246, 196, 69, 0.42);
+  --amber-border: rgba(122, 84, 0, 0.6);
 
-  --teal-accent: #147a78;
-  --success: #258d45;
-  --success-soft: rgba(37, 141, 69, 0.14);
-  --danger: #cc3a3a;
-  --danger-hover: #b32e2e;
-  --danger-soft: rgba(204, 58, 58, 0.13);
+  --teal-accent: #0b4a50;
+  --success: #14592a;
+  --success-soft: rgba(20, 89, 42, 0.2);
+  --danger: #a32222;
+  --danger-hover: #8a1a1a;
+  --danger-soft: rgba(163, 34, 34, 0.16);
 
-  --empty-slot-bg: rgba(16, 48, 51, 0.05);
-  --empty-slot-border: rgba(16, 48, 51, 0.2);
+  --empty-slot-bg: rgba(16, 48, 51, 0.1);
+  --empty-slot-border: rgba(16, 48, 51, 0.36);
   --mini-hidden-bg: linear-gradient(150deg, #3c7b82 0%, #27585f 100%);
-  --mini-hidden-border: rgba(16, 48, 51, 0.18);
+  --mini-hidden-border: rgba(16, 48, 51, 0.3);
 
-  --shadow-sm: 0 2px 8px rgba(17, 46, 49, 0.07);
-  --shadow-md: 0 10px 26px rgba(17, 46, 49, 0.11);
-  --shadow-card: 0 3px 8px rgba(17, 46, 49, 0.15);
+  --shadow-sm: 0 2px 6px rgba(17, 46, 49, 0.16);
+  --shadow-md: 0 10px 26px rgba(17, 46, 49, 0.24);
+  --shadow-card: 0 3px 7px rgba(17, 46, 49, 0.3);
   --backdrop-color: rgba(13, 35, 38, 0.52);
   --toast-bg: #123236;
   --toast-ink: #f7faf9;
   --toast-border: rgba(245, 193, 54, 0.45);
+}
+/* Amber is too light to read as text on bright surfaces */
+html[data-theme='light'] .opp-status-line,
+html[data-theme='light'] .mini-badge:not(.ender-badge) {
+  color: var(--text-main);
 }
 
 *,
@@ -660,7 +665,7 @@ html[data-theme='light'] .elo-pill-chip {
   border-bottom: 1px solid var(--border-subtle);
 }
 html[data-theme='light'] .page-header {
-  background: rgba(243, 240, 231, 0.88);
+  background: rgba(160, 193, 196, 0.9);
 }
 
 .page-title {

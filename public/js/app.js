@@ -202,7 +202,7 @@ function applyTheme(theme) {
   localStorage.setItem(THEME_KEY, resolved);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', resolved === 'light' ? '#f3f0e7' : '#0a2326');
+    metaTheme.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim());
   }
   const icon = resolved === 'dark' ? ICON_SUN : ICON_MOON;
   $('btn-home-theme').innerHTML = icon;
