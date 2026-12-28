@@ -68,6 +68,8 @@
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 /* Daylight Table Light Theme: mid-tone petrol table, bright surfaces, dark ink */
@@ -178,6 +180,7 @@ html[data-theme='light'] body:has(.view-table.active .final-turn)::before {
 
 .app-shell {
   width: 100%;
+  padding: 0 var(--safe-right) 0 var(--safe-left);
   min-height: 100dvh;
   position: relative;
 }
@@ -301,10 +304,17 @@ html[data-theme='light'] body:has(.view-table.active .final-turn)::before {
 .icon-btn:active {
   transform: scale(0.93);
 }
+/* Looks small, reacts on 44 px */
 .icon-btn.compact {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: 10px;
+}
+.icon-btn.compact::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }
 .icon-btn.subtle {
   background: transparent;
@@ -1463,7 +1473,7 @@ html[data-theme='light'] .role-pill.host {
 .game-top-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
 
 .round-pill {
@@ -2456,7 +2466,7 @@ html[data-theme='light'] .conn-banner {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 12px 12px calc(12px + var(--safe-bottom));
+  padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
 }
 
 .modal-sheet {
@@ -2652,8 +2662,8 @@ html[data-theme='light'] .qr-code-text {
 
   .home-container {
     max-width: 520px;
-    padding-top: 24px;
-    padding-bottom: 28px;
+    padding-top: calc(24px + var(--safe-top));
+    padding-bottom: calc(28px + var(--safe-bottom));
   }
 
   .page-shell {
@@ -2667,13 +2677,100 @@ html[data-theme='light'] .qr-code-text {
 
   .view-table {
     max-width: 780px;
-    padding: 12px 20px 14px;
+    padding: calc(12px + var(--safe-top)) 20px calc(14px + var(--safe-bottom));
     gap: 10px;
   }
 
   .board-grid {
     max-width: 440px;
     gap: 10px;
+  }
+}
+
+/* Small phones: tighter table so the own cards stay big enough */
+@media (orientation: portrait) and (max-height: 700px) {
+  .view-table .opp-card {
+    padding: 4px 6px;
+    gap: 2px;
+  }
+  .view-table .mini-cell {
+    aspect-ratio: 1;
+  }
+  .view-table .pile-label {
+    display: none;
+  }
+}
+
+/* Phones in landscape: opponents left, piles in the middle, own cards right */
+@media (orientation: landscape) and (max-height: 540px) {
+  .view-table.active {
+    --own-w: min(84px, calc((100dvh - var(--safe-bottom) - 62px) / 3 * 0.72));
+    --pile-land: clamp(44px, 17dvh, 72px);
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto auto;
+    gap: 6px 14px;
+    max-width: 1000px;
+    padding: 6px 10px calc(6px + var(--safe-bottom));
+  }
+  .view-table .game-topbar {
+    grid-column: 1 / 3;
+  }
+  .view-table .opponents-strip {
+    grid-area: 2 / 1;
+    display: grid;
+    align-content: safe center;
+    justify-content: center;
+    grid-template-columns: minmax(0, 150px);
+    gap: 5px;
+    overflow: hidden auto;
+  }
+  .view-table .opponents-strip:has(.opp-card:nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 130px));
+  }
+  .view-table .opp-card {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    padding: 3px 6px 4px;
+    gap: 2px;
+  }
+  .view-table .mini-board {
+    grid-template-columns: repeat(4, clamp(12px, 3.3dvh, 20px));
+    justify-content: center;
+    gap: 2px;
+  }
+  .view-table .center-table {
+    grid-area: 2 / 2;
+    width: calc(3 * var(--pile-land) + 24px);
+  }
+  .view-table .piles-stage,
+  .view-table .piles-stage.has-drawn {
+    gap: 10px;
+  }
+  .view-table .pile-slot .pile-card,
+  .view-table .pile-card-mount .skyjo-card,
+  .view-table .pile-card-mount .pile-empty-slot,
+  .view-table .drawn-card-mount .skyjo-card {
+    width: var(--pile-land);
+  }
+  .view-table .turn-banner {
+    border-radius: 16px;
+  }
+  .view-table .my-area {
+    grid-area: 1 / 3 / 3 / 4;
+    width: calc(4 * var(--own-w) + 18px);
+    justify-content: center;
+    padding: 0;
+  }
+  .view-table .my-area .my-bar {
+    width: 100%;
+  }
+  .view-table .my-area .board-grid {
+    width: 100%;
+    max-width: none;
+    gap: 6px;
+    grid-auto-rows: calc(var(--own-w) / 0.72);
   }
 }
 
