@@ -73,7 +73,13 @@ export function captureRect(el) {
   if (!el) return null;
   const r = el.getBoundingClientRect();
   if (!isUsableRect(r)) return null;
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
+  return {
+    left: r.left,
+    top: r.top,
+    width: r.width,
+    height: r.height,
+    isMini: el.classList.contains('mini-cell'),
+  };
 }
 
 function temporarilyHideElement(el, durationMs) {
@@ -86,6 +92,23 @@ function temporarilyHideElement(el, durationMs) {
       el.style.visibility = '';
     }
   }, durationMs);
+}
+
+/**
+ * Turn the back away (0° -> 90°), then the face in (-90° -> 0°). The face never
+ * passes a mirrored angle, so this does not depend on backface-visibility.
+ */
+function animateFlipFaces(wrapper, { duration, delay, midScale = 1 }) {
+  const timing = { duration, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' };
+  const flat = 'scale(1) rotateY(0deg)';
+  const backEdge = `scale(${midScale}) rotateY(90deg)`;
+  const faceEdge = `scale(${midScale}) rotateY(-90deg)`;
+  wrapper
+    .querySelector('.flip-3d-front')
+    .animate([{ transform: flat }, { transform: backEdge, offset: 0.5 }, { transform: backEdge }], timing);
+  return wrapper
+    .querySelector('.flip-3d-back')
+    .animate([{ transform: faceEdge }, { transform: faceEdge, offset: 0.5 }, { transform: flat }], timing);
 }
 
 /**
@@ -111,8 +134,8 @@ export function flyCard({
   const layer = ensureOverlayLayer();
   if (!layer) return 0;
 
-  const isFromMini = fromRect.width < 38;
-  const isToMini = toRect.width < 38;
+  const isFromMini = fromRect.isMini;
+  const isToMini = toRect.isMini;
   const compactFace = isToMini;
   const compactBack = isFromMini && !flip;
 
@@ -139,10 +162,8 @@ export function flyCard({
 
   if (flip && typeof value === 'number') {
     wrapper.innerHTML = `
-      <div class="flip-3d-inner">
-        <div class="flip-3d-front">${renderBackMarkup(isFromMini)}</div>
-        <div class="flip-3d-back">${renderFaceMarkup(value, compactFace)}</div>
-      </div>
+      <div class="flip-3d-front">${renderBackMarkup(isFromMini)}</div>
+      <div class="flip-3d-back">${renderFaceMarkup(value, compactFace)}</div>
     `;
   } else if (faceDownOnly || typeof value !== 'number') {
     wrapper.innerHTML = renderBackMarkup(compactBack);
@@ -193,21 +214,10 @@ export function flyCard({
   );
 
   if (flip && typeof value === 'number') {
-    const inner = wrapper.querySelector('.flip-3d-inner');
-    if (inner) {
-      inner.animate(
-        [
-          { transform: 'rotateY(0deg)' },
-          { transform: 'rotateY(180deg)' },
-        ],
-        {
-          duration: Math.round(duration * 0.85),
-          delay: delay + Math.round(duration * 0.08),
-          easing: 'cubic-bezier(0.25, 0.9, 0.3, 1.05)',
-          fill: 'both',
-        }
-      );
-    }
+    animateFlipFaces(wrapper, {
+      duration: Math.round(duration * 0.85),
+      delay: delay + Math.round(duration * 0.08),
+    });
   }
 
   moveAnim.onfinish = () => {
@@ -235,7 +245,7 @@ export function flipCardInPlace({
   const layer = ensureOverlayLayer();
   if (!layer) return 0;
 
-  const compact = rect.width < 38;
+  const compact = rect.isMini;
   const wrapper = document.createElement('div');
   wrapper.className = 'flying-card-wrap in-place-flip';
   wrapper.style.left = `${rect.left}px`;
@@ -243,30 +253,14 @@ export function flipCardInPlace({
   wrapper.style.width = `${rect.width}px`;
   wrapper.style.height = `${rect.height}px`;
   wrapper.innerHTML = `
-    <div class="flip-3d-inner">
-      <div class="flip-3d-front">${renderBackMarkup(compact)}</div>
-      <div class="flip-3d-back">${renderFaceMarkup(value, compact)}</div>
-    </div>
+    <div class="flip-3d-front">${renderBackMarkup(compact)}</div>
+    <div class="flip-3d-back">${renderFaceMarkup(value, compact)}</div>
   `;
 
   temporarilyHideElement(targetEl, delay + duration);
   layer.appendChild(wrapper);
 
-  const midScale = compact ? 1.04 : 1.09;
-  const inner = wrapper.querySelector('.flip-3d-inner');
-  const anim = inner.animate(
-    [
-      { transform: 'scale(1) rotateY(0deg)' },
-      { transform: `scale(${midScale}) rotateY(90deg)`, offset: 0.45 },
-      { transform: 'scale(1) rotateY(180deg)' },
-    ],
-    {
-      duration,
-      delay,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      fill: 'both',
-    }
-  );
+  const anim = animateFlipFaces(wrapper, { duration, delay, midScale: compact ? 1.04 : 1.09 });
 
   anim.onfinish = () => wrapper.remove();
   anim.oncancel = () => wrapper.remove();
@@ -587,11 +581,9 @@ function animateNewlyRevealedFlips(prevGame, nextGame, resolver, baseDelay, stag
  */
 export function showFinalRoundBanner({ enderName, enderScore = null, isMe = false }) {
   if (typeof document === 'undefined') return;
-  const layer = ensureOverlayLayer();
-  if (!layer) return;
 
   // Remove any previous banner cleanly
-  layer.querySelectorAll('.final-round-flash').forEach((el) => el.remove());
+  document.querySelectorAll('.final-round-flash').forEach((el) => el.remove());
 
   const scorePart = typeof enderScore === 'number' ? ` (${enderScore} Pkt.)` : '';
   const subText = isMe
@@ -607,7 +599,7 @@ export function showFinalRoundBanner({ enderName, enderScore = null, isMe = fals
     </div>
   `;
   banner.querySelector('.final-flash-sub').textContent = subText;
-  layer.appendChild(banner);
+  document.body.appendChild(banner);
 
   window.setTimeout(() => {
     banner.classList.add('fade-out');

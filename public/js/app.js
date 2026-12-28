@@ -1665,7 +1665,8 @@ function renderOpponents(game, myId, mpRoom) {
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
 
-    let statusHtml = '';
+    // The status row always keeps its height so the table never jumps mid-round
+    let statusHtml = '<div class="opp-status-line"></div>';
     if (isRejoining) {
       const secs = Math.max(0, Math.ceil((meta.rejoinDeadline - nowServer()) / 1000));
       statusHtml = `<div class="opp-status-line">Reconnect: ${secs}s</div>`;
@@ -1674,7 +1675,7 @@ function renderOpponents(game, myId, mpRoom) {
     } else if (game.phase === PHASES.SETUP_FLIP && opp.setupFlipsDone < 2) {
       statusHtml = `<div class="opp-status-line">Deckt auf (${opp.setupFlipsDone}/2)</div>`;
     } else if (isEnder) {
-      statusHtml = `<div><span class="opp-ender-badge">🏁 BEENDET</span></div>`;
+      statusHtml = `<div class="opp-status-line"><span class="opp-ender-badge">🏁 BEENDET</span></div>`;
     }
 
     // Mini opponent cells: ONLY the big center digit (no corner digits) + consistent 6/9 underline
