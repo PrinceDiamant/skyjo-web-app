@@ -31,9 +31,13 @@ Exakte verfügbare Methoden auf `sound`:
 - `#drawn-spotlight` enthält **nur** die gezogene Karte selbst. `#btn-discard-drawn` liegt in der eigenen Zeile `.table-action-row` darunter.
 - `.pile-card`, `.pile-card-mount .skyjo-card`, `.pile-card-mount .pile-empty-slot` und `.drawn-card-mount .skyjo-card` brauchen alle explizit `height: auto; max-width: none; aspect-ratio: 0.72;` — sonst weicht die Höhe von `Stapel` leicht von `Ablage` ab!
 
+- `#my-area` bekommt nur die Resthöhe und berechnet die Kartengröße daraus (`cqh`). `.center-table` darf **nicht** schrumpfen, sonst überdeckt das eigene Feld wieder `Abwerfen & aufdecken`.
+- `.opp-status-line` ist immer da (auch leer), damit der Tisch beim `BEENDET`-Badge nicht springt.
+- `z-index`: `.card-anim-layer` 20 < `.turn-banner` 21 < `.final-round-flash` 120 < Modals 130.
+
 ### Falle 4: Mini-Zellen-Overflow & vorzeitiger Banner-Wechsel (`card-anim.js`)
 - In `flyCard()` wird immer die **größere** Endpunkt-Größe als Basis-Box zentriert (`transform-origin: center center`) verwendet und herunter- bzw. heraufskaliert. **Niemals** zurück auf `transform-origin: top left` mit `scale > 3` umstellen — sonst explodiert die Karte aus kleinen Gegner-Zellen über den Spielernamen!
-- Für Mini-Zellen (`< 38px`) rendert `renderBackMarkup(true)` ein `.card-back.compact-back` ohne `SKYJO`-Text.
+- Mini-Zellen werden über die Klasse `.mini-cell` erkannt (`captureRect().isMini`), nicht über die Breite: Auf dem Desktop sind sie bis 40px breit. Für sie rendert `renderBackMarkup(true)` ein `.card-back.compact-back` ohne `SKYJO`-Text.
 - `animateGameTransition()` gibt `maxDurationMs` zurück. `renderGameTable()` in `app.js` nutzt das beim Zugwechsel `Gegner → Du`, um den Banner-Wechsel auf `"Du bist dran"` erst auszuführen, wenn die fliegende Gegner-Karte gelandet ist.
 
 ### Falle 5: Keine nativen Browser-Dialoge
@@ -44,5 +48,5 @@ Exakte verfügbare Methoden auf `sound`:
 - `setView()` setzt immer `window.scrollTo({ top: 0, left: 0, behavior: 'instant' })` und `.page-scroll.scrollTop = 0`.
 
 ### Falle 7: PWA-Caching bei Änderungen
-- Der Service Worker (`public/sw.js`) nutzt `CACHE_NAME = 'skyjo-pwa-v23'` + `{ cache: 'no-cache' }`, und `server.js` sendet `Cache-Control: no-cache` + `ETag` auf `.js/.css/.html/.json`.
+- Der Service Worker (`public/sw.js`) nutzt `CACHE_NAME = 'skyjo-pwa-vNN'` + `{ cache: 'no-cache' }`, und `server.js` sendet `Cache-Control: no-cache` + `ETag` auf `.js/.css/.html/.json`.
 - **Nach jeder Änderung an `public/`:** `CACHE_NAME` in `public/sw.js` um 1 erhöhen (und neue Dateien in `PRECACHE_ASSETS` eintragen!).
