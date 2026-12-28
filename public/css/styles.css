@@ -1609,6 +1609,40 @@ html[data-theme='light'] .role-pill.host {
   background: var(--mini-hidden-bg);
   border: 1px solid var(--mini-hidden-border);
 }
+.mini-cell.last-move {
+  outline: 2px solid var(--text-main);
+}
+.opp-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 15px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.opp-left,
+.opp-status-line {
+  order: 1;
+}
+/* Status and progress share one row, so the card keeps its height */
+.opp-status-line:empty,
+.opp-status-line:not(:empty) ~ .opp-left {
+  display: none;
+}
+.opp-left::after {
+  content: '';
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 / calc(var(--left) * 100%) 100%, var(--empty-slot-border);
+}
+.opp-left.few {
+  color: var(--text-main);
+  font-weight: 800;
+}
 .mini-cell.removed-card {
   background: transparent;
   border: 1px dashed var(--empty-slot-border);

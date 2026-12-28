@@ -9,7 +9,9 @@
  */
 
 import {
+  DECK_EXPECTED_VALUE,
   PHASES,
+  countHiddenCards,
   applyAction,
   createGameState,
   sanitizeStateForPlayer,
@@ -134,6 +136,7 @@ const appState = {
   shownSummaryKey: null,
   lastFinalRoundShownKey: null,
   zoomedOpponentId: null,
+  oppLastCell: {},
   deferredBannerTimer: null,
   deferredBannerState: null,
   confirmAction: null,
@@ -1698,13 +1701,29 @@ function renderOpponents(game, myId, mpRoom) {
       statusHtml = `<div class="opp-status-line"><span class="opp-ender-badge">🏁 BEENDET</span></div>`;
     }
 
+    const hiddenCount = countHiddenCards(opp.board);
+    const roundDone = game.phase === PHASES.ROUND_OVER || game.phase === PHASES.GAME_OVER;
+    const leftText = roundDone ? '' : hiddenCount ? `noch ${hiddenCount}` : 'fertig';
+    card.setAttribute('aria-label', `${opp.name}: ${opp.visibleScore} Punkte offen, ${hiddenCount} verdeckt`);
+
+    // Remember the last changed card, so the mark survives re-renders within a turn
+    const prevOpp = appState.prevRenderedGame?.players.find((p) => p.id === opp.id);
+    if (prevOpp && appState.prevRenderedGame !== game) {
+      const changed = opp.board.findIndex(
+        (c, i) => c.revealed && !c.removed && (!prevOpp.board[i].revealed || prevOpp.board[i].value !== c.value)
+      );
+      if (changed >= 0) appState.oppLastCell[opp.id] = changed;
+    }
+    const lastCell = roundDone || game.phase === PHASES.SETUP_FLIP ? -1 : appState.oppLastCell[opp.id];
+
     // Mini opponent cells: ONLY the big center digit (no corner digits) + consistent 6/9 underline
     const cellsHtml = opp.board
       .map((cell, idx) => {
         if (cell.removed) return `<div class="mini-cell removed-card" data-cell="${idx}"></div>`;
         if (!cell.revealed) return `<div class="mini-cell hidden-card" data-cell="${idx}"></div>`;
         const ul = cell.value === 6 || cell.value === 9 ? ' underlined' : '';
-        return `<div class="mini-cell ${getCardColorClass(cell.value)}${ul}" data-cell="${idx}">${cell.value}</div>`;
+        const last = idx === lastCell ? ' last-move' : '';
+        return `<div class="mini-cell ${getCardColorClass(cell.value)}${ul}${last}" data-cell="${idx}">${cell.value}</div>`;
       })
       .join('');
 
@@ -1715,6 +1734,7 @@ function renderOpponents(game, myId, mpRoom) {
       </div>
       ${statusHtml}
       <div class="mini-board">${cellsHtml}</div>
+      <div class="opp-left${hiddenCount <= 2 && !roundDone ? ' few' : ''}" style="--left:${hiddenCount / 12}"><span>${leftText}</span></div>
     `;
 
     card.addEventListener('click', () => {
@@ -1968,6 +1988,11 @@ function renderOpponentZoomModal(opp, mpRoom) {
   const botInfo = opp.isBot ? ` · ${formatBotShortLabel(opp.botDifficulty)}` : '';
   const extra = meta?.botTakeover ? ' · Bot-Übernahme' : '';
   $('modal-opp-subtitle').textContent = `Offen: ${opp.visibleScore} · Gesamt: ${opp.totalScore}${botInfo}${extra}`;
+
+  const hidden = countHiddenCards(opp.board);
+  $('modal-opp-estimate').textContent = hidden
+    ? `Noch ${hidden} verdeckt, am Ende etwa ${Math.round(opp.visibleScore + hidden * DECK_EXPECTED_VALUE)} Punkte`
+    : 'Alle Karten offen';
 
   const grid = $('modal-opp-grid');
   grid.innerHTML = '';
