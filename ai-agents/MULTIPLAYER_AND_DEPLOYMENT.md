@@ -11,6 +11,8 @@
    - Ein Browser-Reload während Lobby oder Spiel löst `rejoinDeadline = Date.now() + 30_000` aus; der Spieler behält seinen Platz.
    - Nach 30 s ohne Reconnect übernimmt ein Bot (`replacementBotDifficulty`, Default `medium` / `Freizeit 1000`). Kommt der Spieler später über denselben Browser zurück, übernimmt er seinen Platz wieder vom Bot!
    - Wenn kein aktiver Mensch mehr im Raum ist (`getActiveHumanCount(room) === 0`), wird der Raum automatisch geschlossen und alle Timer werden aufgeräumt.
+   - Alle Fristen laufen über `startRejoinGrace()`. Der Timer prüft den Raum-Status erst beim Ablauf (Lobby: Platz frei, Spiel: Bot übernimmt), weil das Spiel dazwischen starten oder enden kann.
+   - **Nach Spielende** bleiben alle im Raum: Der Host schickt `start_game` (Nochmal spielen) oder `return_to_lobby`. Getrennte Spieler behalten ihren Platz: in der Lobby mit neuer 30-s-Frist, beim Rematch spielt nach Ablauf der Frist ein Bot für sie.
 3. **Explizite `+ Bot`-Lobby (wichtig!):**
    - Neue Räume starten mit **`botCount: 0`** (keine vorbefüllten Bot-Slider!).
    - Der Host fügt Bots gezielt per `+ Bot hinzufügen` hinzu (`update_settings` mit `botCount` & `botSlotDifficulties`), bis max. 8 Plätze (`humans + bots <= 8`).

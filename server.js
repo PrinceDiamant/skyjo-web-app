@@ -284,6 +284,38 @@ function reassignHostIfNeeded(room) {
   }
 }
 
+// Keep the seat of a disconnected player for 30s. What happens then depends on the
+// room status at that moment: the game may have started or ended in the meantime.
+function startRejoinGrace(room, human) {
+  human.rejoinDeadline = Date.now() + REJOIN_GRACE_MS;
+  if (human.rejoinTimer) clearTimeout(human.rejoinTimer);
+  human.rejoinTimer = setTimeout(() => {
+    human.rejoinTimer = null;
+    human.rejoinDeadline = null;
+    if (human.connected || !rooms.has(room.code)) return;
+
+    const inLobby = room.status === 'lobby';
+    if (inLobby) {
+      human.explicitlyLeft = true;
+      room.humans.delete(human.sessionId);
+      const sess = sessions.get(human.sessionId);
+      if (sess && sess.roomCode === room.code) sess.roomCode = null;
+    } else {
+      convertHumanSeatToBot(room, human);
+    }
+    reassignHostIfNeeded(room);
+    if (closeRoomIfEmpty(room)) return;
+    if (inLobby) {
+      broadcastRoomState(room);
+    } else {
+      broadcastRoomState(room, {
+        notice: `${human.name} hat nicht rechtzeitig wiederverbunden – ein Bot übernimmt.`,
+      });
+      scheduleGameAutomation(room);
+    }
+  }, REJOIN_GRACE_MS);
+}
+
 function handleHumanDisconnect(room, human, immediate = false) {
   human.connected = false;
   human.ws = null;
@@ -302,23 +334,7 @@ function handleHumanDisconnect(room, human, immediate = false) {
     }
 
     // Lobby reload grace period (30s) so refreshing the page keeps your lobby seat
-    human.rejoinDeadline = Date.now() + REJOIN_GRACE_MS;
-    if (human.rejoinTimer) clearTimeout(human.rejoinTimer);
-    human.rejoinTimer = setTimeout(() => {
-      human.rejoinTimer = null;
-      human.rejoinDeadline = null;
-      if (!human.connected) {
-        human.explicitlyLeft = true;
-        room.humans.delete(human.sessionId);
-        const sess = sessions.get(human.sessionId);
-        if (sess && sess.roomCode === room.code) sess.roomCode = null;
-        reassignHostIfNeeded(room);
-        if (!closeRoomIfEmpty(room)) {
-          broadcastRoomState(room);
-        }
-      }
-    }, REJOIN_GRACE_MS);
-
+    startRejoinGrace(room, human);
     broadcastRoomState(room);
     return;
   }
@@ -353,23 +369,7 @@ function handleHumanDisconnect(room, human, immediate = false) {
     return;
   }
 
-  human.rejoinDeadline = Date.now() + REJOIN_GRACE_MS;
-  if (human.rejoinTimer) clearTimeout(human.rejoinTimer);
-  human.rejoinTimer = setTimeout(() => {
-    human.rejoinTimer = null;
-    human.rejoinDeadline = null;
-    if (!human.connected && rooms.has(room.code)) {
-      convertHumanSeatToBot(room, human);
-      reassignHostIfNeeded(room);
-      if (!closeRoomIfEmpty(room)) {
-        broadcastRoomState(room, {
-          notice: `${human.name} hat nicht rechtzeitig wiederverbunden – ein Bot übernimmt.`,
-        });
-        scheduleGameAutomation(room);
-      }
-    }
-  }, REJOIN_GRACE_MS);
-
+  startRejoinGrace(room, human);
   broadcastRoomState(room);
 }
 
@@ -570,6 +570,11 @@ function startMultiplayerGame(room) {
     },
     secureRandom
   );
+
+  // Rematch: players whose grace period is over keep their seat, a bot plays until they return
+  for (const h of lobbyHumans) {
+    if (!h.connected && h.rejoinDeadline === null) convertHumanSeatToBot(room, h);
+  }
 
   broadcastRoomState(room);
   scheduleGameAutomation(room);
@@ -995,7 +1000,8 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'start_game') {
-      if (room.status !== 'lobby') return;
+      // From the lobby, or as a direct rematch once the game is over
+      if (room.status !== 'lobby' && room.game?.phase !== PHASES.GAME_OVER) return;
       if (human.sessionId !== room.hostSessionId) {
         sendJson(ws, { type: 'error', message: 'Nur der Host kann das Spiel starten.' });
         return;
@@ -1062,12 +1068,13 @@ wss.on('connection', (ws, req) => {
       room.game = null;
       room.roundReadySessions.clear();
 
-      // Remove permanently disconnected / bot-taken-over humans when returning to lobby
+      // Players who left are gone, disconnected ones get a fresh 30s to come back
       for (const [sidKey, h] of room.humans.entries()) {
-        if (!h.connected || h.explicitlyLeft || h.botTakeover) {
+        h.botTakeover = false;
+        if (h.explicitlyLeft) {
           room.humans.delete(sidKey);
-          const s = sessions.get(sidKey);
-          if (s && s.roomCode === room.code) s.roomCode = null;
+        } else if (!h.connected) {
+          startRejoinGrace(room, h);
         }
       }
       reassignHostIfNeeded(room);
