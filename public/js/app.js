@@ -32,6 +32,7 @@ import {
 import { sound } from './audio.js';
 import {
   loadStats,
+  nextWinGoal,
   recordSingleplayerGame,
   recordSingleplayerRound,
   recordSingleplayerTriple,
@@ -118,6 +119,7 @@ const appState = {
   spBotTimer: null,
   spRecordedRound: 0,
   spRecordedGame: false,
+  goodSwapStreak: 0,
 
   mpRoomCode: null,
   mpWs: null,
@@ -531,6 +533,7 @@ function startSingleplayerGame() {
 
   appState.mode = 'single';
   appState.spRecordedRound = 0;
+  appState.goodSwapStreak = 0;
   appState.spRecordedGame = false;
   appState.prevRenderedGame = null;
   appState.prevMyBoardSnap = null;
@@ -1969,7 +1972,14 @@ function processActionFeedback(events, isHuman) {
     } else if (ev.type === 'setup_flipped' || ev.type === 'flipped_card') {
       sound.playFlip();
     } else if (ev.type === 'swapped_card') {
-      sound.playSwap();
+      // A hidden card counts as an average one
+      const before = ev.wasRevealed ? ev.oldValue : DECK_EXPECTED_VALUE;
+      if (isHuman && ev.newValue < before) {
+        sound.playGoodSwap(appState.goodSwapStreak++);
+      } else {
+        if (isHuman) appState.goodSwapStreak = 0;
+        sound.playSwap();
+      }
     } else if (ev.type === 'column_cleared') {
       sound.playTriple();
       if (isHuman && appState.mode === 'single') recordSingleplayerTriple();
@@ -2023,7 +2033,7 @@ function buildScoreTableHtml(game, myId, showLastRound = true) {
         <tr class="${isWinner ? 'winner-row' : ''}">
           <td>${idx + 1}. ${formatPlayerNameWithSelf(p.name, isMe)}</td>
           ${roundCell}
-          <td class="num"><strong>${p.totalScore}</strong></td>
+          <td class="num"><strong data-total="${p.totalScore}" data-round="${p.lastRoundScore ?? 0}">${p.totalScore}</strong></td>
         </tr>
       `;
     })
@@ -2041,6 +2051,29 @@ function buildScoreTableHtml(game, myId, showLastRound = true) {
       <tbody>${rows}</tbody>
     </table>
   `;
+}
+
+// Totals run from the old to the new score, once per round
+function countUpTotals(root) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cells = [...root.querySelectorAll('[data-total]')];
+  const start = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, Math.max(0, (now - start) / 700));
+    const eased = 1 - (1 - t) ** 3;
+    for (const el of cells) {
+      el.textContent = String(Math.round(el.dataset.total - el.dataset.round * (1 - eased)));
+    }
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function getWinGoalHtml() {
+  const { wins } = loadStats();
+  const goal = nextWinGoal(wins);
+  if (!goal) return '';
+  return `<p class="muted-tiny win-goal">Nächstes Ziel: ${goal}. Sieg, bisher ${wins}</p>`;
 }
 
 function renderSummaryModal(game, mpRoom, myId) {
@@ -2070,6 +2103,7 @@ function renderSummaryModal(game, mpRoom, myId) {
   }
 
   bodyEl.innerHTML = buildScoreTableHtml(game, myId, true);
+  if ($('modal-summary').classList.contains('hidden')) countUpTotals(bodyEl);
 
   if (isOver && appState.mode === 'single' && appState.spLastSkillChange) {
     const ch = appState.spLastSkillChange;
@@ -2082,7 +2116,7 @@ function renderSummaryModal(game, mpRoom, myId) {
     skillEl.innerHTML = renderEloMeterHtml(ch.nextElo, {
       trendHtml,
       headerLabel: 'Dein neues Elo-Rating',
-    });
+    }) + getWinGoalHtml();
     skillEl.classList.remove('hidden');
   } else {
     skillEl.classList.add('hidden');

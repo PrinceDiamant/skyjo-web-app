@@ -100,6 +100,29 @@ class SoundManager {
     });
   }
 
+  // Good swaps in a row climb a pentatonic scale
+  playGoodSwap(streak) {
+    this.vibrate([15, 25, 15]);
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    const steps = [0, 2, 4, 7, 9, 12, 14, 16, 19];
+    const freq = 330 * 2 ** (steps[Math.min(streak, steps.length - 1)] / 12);
+    const now = ctx.currentTime;
+    [freq, freq * 1.5].forEach((f, i) => {
+      const t = now + i * 0.05;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.1, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
   playTriple() {
     this.vibrate([20, 40, 35, 40, 50]);
     const ctx = this._ensureContext();
