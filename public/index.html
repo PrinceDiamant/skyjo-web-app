@@ -37,8 +37,9 @@
             <button id="btn-home-rules" class="icon-btn" type="button" aria-label="Spielregeln" title="Spielregeln">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"/><circle cx="12" cy="17.2" r="0.7" fill="currentColor"/></svg>
             </button>
-            <button id="btn-home-sound" class="icon-btn" type="button" aria-label="Ton umschalten" title="Ton & Vibration"></button>
-            <button id="btn-home-theme" class="icon-btn" type="button" aria-label="Design umschalten" title="Hell / Dunkel"></button>
+            <button id="btn-home-settings" class="icon-btn" type="button" aria-label="Einstellungen" title="Einstellungen">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>
+            </button>
           </div>
         </header>
 
@@ -507,8 +508,9 @@
           <button id="btn-game-rules" class="icon-btn compact" type="button" aria-label="Regeln" title="Spielregeln">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"/><circle cx="12" cy="17.2" r="0.7" fill="currentColor"/></svg>
           </button>
-          <button id="btn-game-sound" class="icon-btn compact" type="button" aria-label="Ton"></button>
-          <button id="btn-game-theme" class="icon-btn compact" type="button" aria-label="Design"></button>
+          <button id="btn-game-settings" class="icon-btn compact" type="button" aria-label="Einstellungen" title="Einstellungen">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>
+          </button>
         </div>
       </header>
 
@@ -835,6 +837,53 @@
           <button class="icon-btn compact" data-close-modal="modal-scoreboard" type="button" aria-label="Schließen">✕</button>
         </div>
         <div id="modal-scoreboard-body" class="summary-table-wrap"></div>
+      </div>
+    </div>
+
+    <!-- Settings Sheet -->
+    <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+      <div class="modal-sheet compact-sheet">
+        <div class="modal-header">
+          <h3 id="modal-settings-title" class="modal-title">Einstellungen</h3>
+          <button class="icon-btn compact" data-close-modal="modal-settings" type="button" aria-label="Schließen">✕</button>
+        </div>
+        <div class="settings-list">
+          <div class="setting-block">
+            <span class="muted-tiny">Aussehen</span>
+            <div class="chip-row" role="group" aria-label="Aussehen">
+              <button class="chip-btn" data-set-theme="dark" type="button">Dunkel</button>
+              <button class="chip-btn" data-set-theme="light" type="button">Hell</button>
+            </div>
+          </div>
+          <div class="setting-block">
+            <span class="muted-tiny">Tischfarbe</span>
+            <div class="chip-row" role="group" aria-label="Tischfarbe">
+              <button class="chip-btn" data-set-table="petrol" type="button">Petrol</button>
+              <button class="chip-btn" data-set-table="wald" type="button">Wald</button>
+              <button class="chip-btn" data-set-table="nacht" type="button">Nacht</button>
+              <button class="chip-btn" data-set-table="beere" type="button">Beere</button>
+            </div>
+          </div>
+          <div class="setting-block">
+            <label class="muted-tiny" for="set-volume">Lautstärke</label>
+            <input id="set-volume" class="clean-range" type="range" min="0" max="100" step="5" />
+          </div>
+          <div class="setting-block">
+            <span class="muted-tiny">Vibration</span>
+            <div class="chip-row" role="group" aria-label="Vibration">
+              <button class="chip-btn" data-set-vibration="true" type="button">An</button>
+              <button class="chip-btn" data-set-vibration="false" type="button">Aus</button>
+            </div>
+          </div>
+          <div class="setting-block">
+            <span class="muted-tiny">Tempo der Bots</span>
+            <div class="chip-row" role="group" aria-label="Tempo der Bots">
+              <button class="chip-btn" data-set-speed="slow" type="button">Ruhig</button>
+              <button class="chip-btn" data-set-speed="normal" type="button">Normal</button>
+              <button class="chip-btn" data-set-speed="fast" type="button">Schnell</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 

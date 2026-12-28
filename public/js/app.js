@@ -52,6 +52,20 @@ const BOT_NAMES = ['Klara', 'Milo', 'Nora', 'Timo', 'Lina', 'Felix', 'Hannah', '
 const THEME_KEY = 'skyjo_theme_v2';
 const NAME_KEY = 'skyjo_player_name_v1';
 const SP_CFG_KEY = 'skyjo_sp_config_v2';
+const SETTINGS_KEY = 'skyjo_settings_v1';
+const TABLES = ['petrol', 'wald', 'nacht', 'beere'];
+const BOT_SPEEDS = { slow: 1.6, normal: 1, fast: 0.6 };
+
+function loadSettings() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+  } catch {}
+  return {
+    table: TABLES.includes(saved.table) ? saved.table : 'petrol',
+    botSpeed: Object.hasOwn(BOT_SPEEDS, saved.botSpeed) ? saved.botSpeed : 'normal',
+  };
+}
 
 // Unified 5-tier scale used consistently in Singleplayer, Lobby Bots & Disconnect Replacement
 const UNIFIED_BOT_TIERS = [
@@ -108,6 +122,7 @@ const appState = {
   playerName: localStorage.getItem(NAME_KEY) || '',
   activeRoomFromSession: null,
 
+  settings: loadSettings(),
   spConfig: loadSavedSpConfig(),
   spSkill: loadAdaptiveSkillState(),
   spLastSkillChange: null,
@@ -144,15 +159,6 @@ const appState = {
 // ============================================================================
 // ICONS, THEME, SOUND, TOAST & NAVIGATION
 // ============================================================================
-
-const ICON_SOUND_ON =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>';
-const ICON_SOUND_OFF =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
-const ICON_SUN =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-const ICON_MOON =
-  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>';
 
 function setView(viewName, { recordPrev = true } = {}) {
   if (recordPrev && appState.view !== viewName) {
@@ -202,17 +208,34 @@ function applyTheme(theme) {
   localStorage.setItem(THEME_KEY, resolved);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', resolved === 'light' ? '#f3f0e7' : '#0a2326');
+    metaTheme.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim());
   }
-  const icon = resolved === 'dark' ? ICON_SUN : ICON_MOON;
-  $('btn-home-theme').innerHTML = icon;
-  $('btn-game-theme').innerHTML = icon;
 }
 
-function updateSoundButtons() {
-  const icon = sound.isEnabled() ? ICON_SOUND_ON : ICON_SOUND_OFF;
-  $('btn-home-sound').innerHTML = icon;
-  $('btn-game-sound').innerHTML = icon;
+function renderSettings() {
+  const { table, botSpeed } = appState.settings;
+  const theme = document.documentElement.dataset.theme;
+  const mark = (attr, value) =>
+    document.querySelectorAll(`[${attr}]`).forEach((btn) => {
+      const on = btn.getAttribute(attr) === String(value);
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+  mark('data-set-theme', theme);
+  mark('data-set-table', table);
+  mark('data-set-speed', botSpeed);
+  mark('data-set-vibration', sound.vibration);
+  $('set-volume').value = String(Math.round(sound.volume * 100));
+}
+
+function saveSetting(key, value) {
+  appState.settings[key] = value;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(appState.settings));
+}
+
+function applyTable(table) {
+  document.documentElement.dataset.table = table;
+  applyTheme(document.documentElement.dataset.theme);
 }
 
 function openModal(id) {
@@ -648,7 +671,7 @@ function scheduleSingleplayerBots() {
           syncSingleplayerView();
           scheduleSingleplayerBots();
         }
-      }, 420);
+      }, 420 * BOT_SPEEDS[appState.settings.botSpeed]);
     }
     return;
   }
@@ -671,7 +694,7 @@ function scheduleSingleplayerBots() {
         syncSingleplayerView();
         scheduleSingleplayerBots();
       }
-    }, stepDelay);
+    }, stepDelay * BOT_SPEEDS[appState.settings.botSpeed]);
   }
 }
 
@@ -2287,22 +2310,34 @@ function setupPwaInstall() {
 // ============================================================================
 
 function bindEvents() {
-  // Theme & Sound
-  const toggleTheme = () => {
-    const cur = document.documentElement.getAttribute('data-theme');
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
-    sound.playTap();
-  };
-  $('btn-home-theme').addEventListener('click', toggleTheme);
-  $('btn-game-theme').addEventListener('click', toggleTheme);
-
-  const toggleSound = () => {
-    const enabled = sound.toggle();
-    updateSoundButtons();
-    showToast(enabled ? 'Ton & Vibration an' : 'Ton & Vibration aus');
-  };
-  $('btn-home-sound').addEventListener('click', toggleSound);
-  $('btn-game-sound').addEventListener('click', toggleSound);
+  // Settings sheet
+  for (const id of ['btn-home-settings', 'btn-game-settings']) {
+    $(id).addEventListener('click', () => {
+      sound.playTap();
+      renderSettings();
+      openModal('modal-settings');
+    });
+  }
+  const bindChoice = (attr, apply) =>
+    document.querySelectorAll(`[${attr}]`).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        apply(btn.getAttribute(attr));
+        sound.playTap();
+        renderSettings();
+      });
+    });
+  bindChoice('data-set-theme', applyTheme);
+  bindChoice('data-set-table', (table) => {
+    saveSetting('table', table);
+    applyTable(table);
+  });
+  bindChoice('data-set-speed', (speed) => saveSetting('botSpeed', speed));
+  bindChoice('data-set-vibration', (on) => {
+    sound.setVibration(on === 'true');
+    sound.vibrate(25);
+  });
+  $('set-volume').addEventListener('input', (e) => sound.setVolume(Number(e.target.value) / 100));
+  $('set-volume').addEventListener('change', () => sound.playTap());
 
   // Home navigation & identity
   $('btn-go-single').addEventListener('click', () => {
@@ -2717,7 +2752,7 @@ function bindEvents() {
 
 function init() {
   applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
-  updateSoundButtons();
+  applyTable(appState.settings.table);
   bindEvents();
   refreshHomeIdentityAndBanners();
   renderSingleplayerSetup();
