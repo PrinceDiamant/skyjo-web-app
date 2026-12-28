@@ -263,23 +263,28 @@
                   <span class="godmode-pill-tag">3-Ply</span>
                 </button>
 
-                <!-- Collapsed Fine-Tuning (Continuous Elo Slider + Per-Bot Slots) -->
-                <details id="sp-bots-details" class="disclosure-card">
+                <!-- Collapsed: tier per bot -->
+                <details class="disclosure-card">
                   <summary class="disclosure-summary">
-                    <span>Feinjustierung (Elo &amp; Einzel-Bots)</span>
-                    <span id="sp-bots-summary-hint" class="muted-tiny">1000 · Alle gleich</span>
+                    <span>Bots einzeln einstellen</span>
+                    <span id="sp-bots-summary-hint" class="muted-tiny">Alle gleich</span>
+                  </summary>
+                  <div class="disclosure-body">
+                    <div id="sp-bots-list" class="bot-rows-list"></div>
+                  </div>
+                </details>
+
+                <!-- Collapsed: continuous Elo slider for all bots -->
+                <details class="disclosure-card">
+                  <summary class="disclosure-summary">
+                    <span>Genauer Elo-Wert für alle</span>
+                    <span id="sp-master-elo-badge" class="muted-tiny">🎲 1000 · Freizeit</span>
                   </summary>
                   <div class="disclosure-body">
                     <div class="fine-elo-row">
-                      <div class="setting-head">
-                        <span class="muted-tiny">Elo-Wert für alle Bots</span>
-                        <strong id="sp-master-elo-badge" class="setting-badge">🎲 1000 · Freizeit</strong>
-                      </div>
                       <input id="sp-master-elo-range" class="clean-range" type="range" min="600" max="1500" step="25" value="1000" aria-label="Bot Elo-Stärke" />
                       <div class="range-ticks"><span>600</span><span>1000</span><span>1250</span><span>1500</span></div>
                     </div>
-                    <div class="card-divider"></div>
-                    <div id="sp-bots-list" class="bot-rows-list"></div>
                   </div>
                 </details>
               </div>

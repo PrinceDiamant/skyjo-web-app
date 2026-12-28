@@ -1165,18 +1165,6 @@ html[data-theme='light'] .godmode-pill-tag {
   min-width: 70px;
 }
 
-.compact-select {
-  min-height: 34px;
-  padding: 0 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface-2);
-  color: var(--text-main);
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -1401,6 +1389,23 @@ html[data-theme='light'] .role-pill.host {
   background: var(--danger-soft);
   color: var(--danger);
   border-color: transparent;
+}
+
+.bot-fine-row,
+.lobby-slot-row:has(.bot-tier-panel) {
+  flex-wrap: wrap;
+}
+.bot-tier-toggle::after {
+  content: '▾';
+  display: inline-block;
+  margin-left: 6px;
+  transition: transform 0.14s ease;
+}
+.bot-tier-toggle[aria-expanded='true']::after {
+  transform: rotate(180deg);
+}
+.bot-tier-panel {
+  flex-basis: 100%;
 }
 
 /* ==========================================================================
@@ -2364,7 +2369,6 @@ html[data-theme='light'] .conn-banner {
   50% { opacity: 0.35; transform: scale(0.75); }
 }
 
-.compact-select:disabled,
 .bot-remove-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;

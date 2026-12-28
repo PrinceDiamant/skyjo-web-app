@@ -450,7 +450,7 @@ function renderSingleplayerSetup() {
   });
   $('btn-sp-all-godmode').classList.toggle('active', allGodmode);
 
-  // Fine-tuning disclosure (Elo slider + per-bot selects)
+  // Fine-tuning disclosures (Elo slider for all + tier per bot)
   const masterElo = uniformElo ?? cfg.masterElo;
   $('sp-master-elo-range').value = String(masterElo);
   const masterInfo = getEloRankInfo(masterElo);
@@ -458,11 +458,8 @@ function renderSingleplayerSetup() {
     ? '👑 Godmode (1570)'
     : `${masterInfo.emoji} ${masterInfo.elo} · ${masterInfo.shortLabel}`;
 
-  $('sp-bots-summary-hint').textContent = allGodmode
-    ? 'Alle Godmode'
-    : allSame
-      ? `${masterInfo.elo} · Alle gleich`
-      : 'Gemischt';
+  if (!allSame) $('sp-master-elo-badge').textContent = 'Gemischt';
+  $('sp-bots-summary-hint').textContent = allSame ? 'Alle gleich' : 'Gemischt';
 
   const list = $('sp-bots-list');
   list.innerHTML = '';
@@ -475,40 +472,14 @@ function renderSingleplayerSetup() {
     nameSpan.className = 'bot-slot-name';
     nameSpan.textContent = `${BOT_NAMES[i] || `Bot ${i + 1}`}`;
 
-    const sel = document.createElement('select');
-    sel.className = 'compact-select';
-    sel.setAttribute('aria-label', `Stärke für ${nameSpan.textContent}`);
-
-    // Include unified 5 tiers, plus custom elo option if slider set a custom value
-    const curElo = curDiff === 'expert' ? ELO_GODMODE : difficultyToElo(curDiff);
-    const hasExactPreset = UNIFIED_BOT_TIERS.some((t) =>
-      t.tag === 'expert' ? curDiff === 'expert' : curDiff !== 'expert' && t.elo === curElo
-    );
-    if (!hasExactPreset) {
-      const opt = document.createElement('option');
-      opt.value = `elo:${curElo}`;
-      opt.textContent = formatBotShortLabel(curDiff);
-      opt.selected = true;
-      sel.appendChild(opt);
-    }
-    for (const tier of UNIFIED_BOT_TIERS) {
-      const opt = document.createElement('option');
-      opt.value = tier.tag === 'expert' ? 'expert' : `elo:${tier.elo}`;
-      opt.textContent = `${tier.emoji} ${tier.label} (${tier.elo})`;
-      if (hasExactPreset && (tier.tag === 'expert' ? curDiff === 'expert' : curDiff !== 'expert' && tier.elo === curElo)) {
-        opt.selected = true;
-      }
-      sel.appendChild(opt);
-    }
-
-    sel.addEventListener('change', () => {
-      cfg.botDifficulties[i] = sel.value;
+    const { toggle, panel } = createBotTierControl(row, (tag) => {
+      cfg.botDifficulties[i] = normalizeDifficultyTag(tag);
       persistSpConfig();
       renderSingleplayerSetup();
+      $('sp-bots-list').children[i]?.querySelector('.bot-tier-toggle')?.focus();
     });
-
-    row.appendChild(nameSpan);
-    row.appendChild(sel);
+    row.append(nameSpan, toggle, panel);
+    updateBotTierControl(row, nameSpan.textContent, curDiff);
     list.appendChild(row);
   }
 }
@@ -1244,6 +1215,67 @@ function getLobbyInviteUrl() {
   return `${window.location.origin}/?room=${encodeURIComponent(code)}`;
 }
 
+function setBotTierPanelOpen(row, open) {
+  row.querySelector('.bot-tier-panel').classList.toggle('hidden', !open);
+  row.querySelector('.bot-tier-toggle').setAttribute('aria-expanded', String(open));
+}
+
+function closeBotTierPanels() {
+  document
+    .querySelectorAll('.bot-tier-panel')
+    .forEach((panel) => setBotTierPanelOpen(panel.parentElement, false));
+}
+
+// Toggle button + expandable tier chips; the caller appends both to `row`
+function createBotTierControl(row, onPick) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'chip-btn bot-tier-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    closeBotTierPanels();
+    setBotTierPanelOpen(row, open);
+  });
+
+  const panel = document.createElement('div');
+  panel.className = 'chip-row bot-tier-panel hidden';
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', 'Bot-Stärke wählen');
+  for (const t of UNIFIED_BOT_TIERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn';
+    btn.dataset.botTier = t.tag;
+    btn.textContent = `${t.emoji} ${t.label}`;
+    btn.addEventListener('click', () => {
+      setBotTierPanelOpen(row, false);
+      toggle.focus();
+      onPick(t.tag);
+    });
+    panel.appendChild(btn);
+  }
+  return { toggle, panel };
+}
+
+function updateBotTierControl(row, name, difficulty, canEdit = true) {
+  const tier = mapDifficultyToUnifiedTier(difficulty);
+  // The singleplayer Elo slider allows values between the tiers: show the number, highlight no tier
+  const elo = difficultyToElo(normalizeDifficultyTag(difficulty));
+  const isExact = tier.tag === 'expert' || elo === tier.elo;
+  const label = isExact ? `${tier.emoji} ${tier.label}` : formatBotShortLabel(difficulty);
+  const toggle = row.querySelector('.bot-tier-toggle');
+  toggle.textContent = label;
+  toggle.setAttribute('aria-label', `Stärke für ${name}: ${label}`);
+  toggle.disabled = !canEdit;
+  row.querySelectorAll('[data-bot-tier]').forEach((btn) => {
+    const active = isExact && btn.dataset.botTier === tier.tag;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = !canEdit;
+  });
+}
+
 function createLobbyBotRow(slot, isHost) {
   const row = document.createElement('div');
   row.className = 'lobby-slot-row';
@@ -1263,22 +1295,11 @@ function createLobbyBotRow(slot, isHost) {
 
   const tier = mapDifficultyToUnifiedTier(slot.difficulty);
   if (isHost) {
-    const sel = document.createElement('select');
-    sel.className = 'compact-select';
-    sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
-    for (const t of UNIFIED_BOT_TIERS) {
-      const opt = document.createElement('option');
-      opt.value = t.tag;
-      opt.textContent = `${t.emoji} ${t.label}`;
-      if (t.tag === tier.tag) opt.selected = true;
-      sel.appendChild(opt);
-    }
-    sel.addEventListener('change', () => {
+    const { toggle, panel } = createBotTierControl(row, (tag) => {
       const curRoom = appState.mpRoom;
       if (!curRoom) return;
-      const idx = Number(row.dataset.botSlotIndex);
       const diffs = [...(curRoom.settings.botSlotDifficulties || [])];
-      diffs[idx] = sel.value;
+      diffs[Number(row.dataset.botSlotIndex)] = tag;
       sendMpMessage({
         type: 'update_settings',
         settings: { botCount: curRoom.lobby.botCount, botSlotDifficulties: diffs },
@@ -1288,11 +1309,11 @@ function createLobbyBotRow(slot, isHost) {
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';
     rmBtn.className = 'bot-remove-btn';
-    rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
     rmBtn.textContent = '✕';
     rmBtn.addEventListener('click', () => {
       const curRoom = appState.mpRoom;
       if (!curRoom) return;
+      closeBotTierPanels(); // slot indices shift, an open panel would jump to another bot
       const idx = Number(row.dataset.botSlotIndex);
       const diffs = [...(curRoom.settings.botSlotDifficulties || [])];
       diffs.splice(idx, 1);
@@ -1302,17 +1323,16 @@ function createLobbyBotRow(slot, isHost) {
       });
     });
 
-    right.appendChild(sel);
-    right.appendChild(rmBtn);
+    right.append(toggle, rmBtn);
+    row.append(left, right, panel);
   } else {
     const pill = document.createElement('span');
     pill.className = 'role-pill';
     pill.textContent = `${tier.emoji} ${tier.label}`;
     right.appendChild(pill);
+    row.append(left, right);
   }
 
-  row.appendChild(left);
-  row.appendChild(right);
   return row;
 }
 
@@ -1350,8 +1370,8 @@ function renderLobby(room) {
   addBotBtn.classList.toggle('hidden', !isHost);
   addBotBtn.disabled = !canEdit || !lobby.canAddBot;
 
-  // In-place keyed DOM reconciliation so open native <select> popups on mobile
-  // are NEVER detached or closed by background lobby updates!
+  // In-place keyed DOM reconciliation so an open bot tier panel
+  // is NEVER detached or closed by background lobby updates!
   const list = $('lobby-slots-list');
   const existingByKey = new Map();
   for (const child of Array.from(list.children)) {
@@ -1385,26 +1405,17 @@ function renderLobby(room) {
         if (nameEl && nameEl.textContent !== slot.name) {
           nameEl.textContent = slot.name;
         }
-        const tier = mapDifficultyToUnifiedTier(slot.difficulty);
-        if (isHost) {
-          const sel = row.querySelector('select.compact-select');
-          if (sel && document.activeElement !== sel && sel.value !== tier.tag) {
-            sel.value = tier.tag;
-          }
-          if (sel) sel.setAttribute('aria-label', `Schwierigkeit für ${slot.name}`);
-          const rmBtn = row.querySelector('.bot-remove-btn');
-          if (rmBtn) rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
-        } else {
+        if (!isHost) {
+          const tier = mapDifficultyToUnifiedTier(slot.difficulty);
           const pill = row.querySelector('.role-pill');
           if (pill) pill.textContent = `${tier.emoji} ${tier.label}`;
         }
       }
-      // Keep bot controls visibly disabled while reconnecting
       if (isHost) {
-        const sel = row.querySelector('select.compact-select');
-        if (sel) sel.disabled = !canEdit;
+        updateBotTierControl(row, slot.name, slot.difficulty, canEdit);
         const rmBtn = row.querySelector('.bot-remove-btn');
-        if (rmBtn) rmBtn.disabled = !canEdit;
+        rmBtn.setAttribute('aria-label', `${slot.name} entfernen`);
+        rmBtn.disabled = !canEdit;
       }
     }
     orderedRows.push(row);
