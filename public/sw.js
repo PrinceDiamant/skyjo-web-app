@@ -1,4 +1,4 @@
-const CACHE_NAME = 'skyjo-pwa-v23';
+const CACHE_NAME = 'skyjo-pwa-v24';
 
 const PRECACHE_ASSETS = [
   '/',
