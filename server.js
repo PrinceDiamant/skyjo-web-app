@@ -78,10 +78,25 @@ function parseCookies(cookieHeader) {
   return cookies;
 }
 
-function sanitizeName(raw, fallback = 'Spieler') {
+// "Du" is only the client's label for its own unnamed player, never a real name
+const UNNAMED = 'Spieler';
+
+function sanitizeName(raw, fallback = UNNAMED) {
   if (typeof raw !== 'string') return fallback;
   const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 18);
-  return cleaned.length > 0 ? cleaned : fallback;
+  return /^(du|spieler)?$/i.test(cleaned) ? UNNAMED : cleaned;
+}
+
+// Unnamed players get the lowest free "Spieler N" in their room
+function getSeatName(room, session) {
+  if (session.name !== UNNAMED) return session.name;
+  const taken = new Set();
+  for (const h of room.humans.values()) {
+    if (h.sessionId !== session.id) taken.add(h.name.toLowerCase());
+  }
+  let n = 1;
+  while (taken.has(`spieler ${n}`)) n++;
+  return `${UNNAMED} ${n}`;
 }
 
 function normalizeDifficulty(diff) {
@@ -114,7 +129,7 @@ function getOrCreateSession(req, res) {
     sid = crypto.randomBytes(18).toString('base64url');
     session = {
       id: sid,
-      name: 'Spieler',
+      name: UNNAMED,
       roomCode: null,
       createdAt: Date.now(),
       lastSeen: Date.now(),
@@ -176,9 +191,10 @@ function createRoom(hostSession, hostName) {
 }
 
 function addHumanToRoom(room, session, name) {
+  session.name = sanitizeName(name, session.name);
   const existing = room.humans.get(session.id);
   if (existing) {
-    existing.name = sanitizeName(name, existing.name);
+    existing.name = getSeatName(room, session);
     existing.explicitlyLeft = false;
     return existing;
   }
@@ -186,7 +202,7 @@ function addHumanToRoom(room, session, name) {
   const human = {
     sessionId: session.id,
     playerId: `h_${session.id.slice(0, 10)}`,
-    name: sanitizeName(name, session.name || 'Spieler'),
+    name: getSeatName(room, session),
     ws: null,
     connected: false,
     rejoinDeadline: null,
@@ -195,7 +211,6 @@ function addHumanToRoom(room, session, name) {
     explicitlyLeft: false,
   };
   room.humans.set(session.id, human);
-  session.name = human.name;
   session.roomCode = room.code;
   return human;
 }
@@ -764,7 +779,7 @@ app.post('/api/session/name', (req, res) => {
     const room = rooms.get(session.roomCode);
     const h = room.humans.get(session.id);
     if (h && !h.explicitlyLeft && room.status === 'lobby') {
-      h.name = session.name;
+      h.name = getSeatName(room, session);
       broadcastRoomState(room);
     }
   }

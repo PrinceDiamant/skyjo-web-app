@@ -250,7 +250,7 @@ function getEffectiveName() {
 }
 
 function formatPlayerNameWithSelf(name, isMe) {
-  const clean = String(name || '').trim() || 'Du';
+  const clean = String(name || '').trim() || (isMe ? 'Du' : 'Spieler');
   if (!isMe || clean.toLowerCase() === 'du') return escapeHtml(clean);
   return `${escapeHtml(clean)} (Du)`;
 }
