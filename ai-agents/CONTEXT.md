@@ -35,7 +35,7 @@ Dieses Repo enthält ausschließlich die normale Skyjo Web App. Im Gesamt-Ökosy
 | `public/js/stats.js` | `localStorage` für Stats, Elo & gespeicherte SP-Partie | Rückwärtskompatible Migration für Legacy-Elo bewahren |
 | `public/js/qr.js` | Pure-JS ISO/IEC-18004 QR-Code SVG-Generator | Zero-Dependency, V1–V5 EC Level L (bis 106 Bytes) |
 | `public/js/audio.js` | Offline Web-Audio & Haptik | Exakte API-Namen beachten (`toggle()`, `playTap()`, `playFlip()`, `playSwap()`, …) |
-| `public/sw.js` | PWA Service Worker (`skyjo-pwa-v18`) | Bei jeder Frontend-Änderung `CACHE_NAME` hochzählen! |
+| `public/sw.js` | PWA Service Worker (`skyjo-pwa-v23`) | Bei jeder Frontend-Änderung `CACHE_NAME` hochzählen! |
 | `test/engine.test.js` | Automatisierte Regel-, Bot- & Elo-Tests | Muss nach jeder Engine-/Bot-/Curriculum-Änderung grün sein |
 
 ---
@@ -65,4 +65,4 @@ PORT=8080 node server.js
 
 **Pflicht vor Abschluss jeder UI-Änderung:**
 - Prüfe sowohl Mobile (`390×844`) als auch Desktop (`1280×800`), Dark Mode **und** Light Mode.
-- Zähle `CACHE_NAME` in `public/sw.js` hoch (z. B. `skyjo-pwa-v18` → `v19`) und prüfe `PRECACHE_ASSETS`, falls neue JS/CSS-Dateien dazukamen.
+- Zähle `CACHE_NAME` in `public/sw.js` hoch (z. B. `skyjo-pwa-v23` → `v24`) und prüfe `PRECACHE_ASSETS`, falls neue JS/CSS-Dateien dazukamen.

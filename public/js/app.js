@@ -1458,12 +1458,14 @@ function renderLobby(room) {
   $('mp-rounds-inc').disabled = !canEdit || s.targetRounds >= 15;
 
   // Advanced Room Rules (Turn Timer + Unified Disconnect Replacement Bot)
-  const timerLabel = s.turnTimerSeconds > 0 ? `${s.turnTimerSeconds}s` : 'Aus';
+  const timerOn = s.turnTimerSeconds > 0;
+  const timerLabel = timerOn ? `${s.turnTimerSeconds} s` : 'Aus';
+  $('mp-timer-toggle').setAttribute('aria-checked', String(timerOn));
+  $('mp-timer-toggle').disabled = !canEdit;
+  $('mp-timer-control').classList.toggle('hidden', !timerOn);
   $('mp-timer-val').textContent = timerLabel;
-  document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.dataset.timer) === s.turnTimerSeconds);
-    btn.disabled = !canEdit;
-  });
+  $('mp-timer-dec').disabled = !canEdit || s.turnTimerSeconds <= 10;
+  $('mp-timer-inc').disabled = !canEdit || s.turnTimerSeconds >= 90;
 
   const repTier = mapDifficultyToUnifiedTier(s.replacementBotDifficulty);
   document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
@@ -2610,11 +2612,22 @@ function bindEvents() {
     sendMpMessage({ type: 'update_settings', settings: { endMode: 'rounds', targetRounds: Math.min(15, cur + 1) } });
   });
 
-  document.querySelectorAll('#mp-timer-picker [data-timer]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!isMpConnected() || !appState.mpRoom?.isHost) return;
-      sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: Number(btn.dataset.timer) } });
-    });
+  // Turn timer: switch (off = 0, on starts at 30 s) + stepper 10..90 s
+  $('mp-timer-toggle').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
+    sound.playTap();
+    const isOn = (appState.mpRoom?.settings?.turnTimerSeconds ?? 0) > 0;
+    sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: isOn ? 0 : 30 } });
+  });
+  $('mp-timer-dec').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
+    const cur = appState.mpRoom?.settings?.turnTimerSeconds ?? 30;
+    sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: Math.max(10, cur - 10) } });
+  });
+  $('mp-timer-inc').addEventListener('click', () => {
+    if (!isMpConnected() || !appState.mpRoom?.isHost) return;
+    const cur = appState.mpRoom?.settings?.turnTimerSeconds ?? 30;
+    sendMpMessage({ type: 'update_settings', settings: { turnTimerSeconds: Math.min(90, cur + 10) } });
   });
   document.querySelectorAll('#mp-replacement-picker [data-rep]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -566,7 +566,7 @@ function finalizeRound(state, events) {
 /**
  * Produce an anti-cheat sanitized view of GameState for a specific viewer.
  * Hidden card values and deck contents are NEVER exposed to any client.
- * Drawn deck cards are ONLY exposed to the active player.
+ * A drawn card is intentionally visible to all players (open play, like at a real table).
  */
 export function sanitizeStateForPlayer(state, viewerPlayerId) {
   const isRoundComplete =

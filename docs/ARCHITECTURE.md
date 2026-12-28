@@ -21,7 +21,7 @@ Die gesamte Spiellogik (`public/js/engine.js`) und Bot-KI (`public/js/bot.js`, `
     - `POST /api/rooms` — legt neuen Raum mit 5-stelligem Code (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, ohne verwechselbare Zeichen wie `0/O/1/I`) und **0 vorbefüllten Bots** an.
     - `POST /api/rooms/:code/join` — tritt Lobby bei oder übernimmt eigenen Sitz nach Reload/Disconnect wieder (inkl. Rückübernahme vom Bot!).
     - `GET /api/health` — Healthcheck (`{ ok: true, rooms }`).
-  - WebSocket-Server (`/ws?room=CODE`) mit 25s-Heartbeat, 30s-Reconnect-Grace-Period, automatischer Host-Migration, optionalem Zug-Timer (`30/45/60/90s`) und automatischem Schließen leerer Räume.
+  - WebSocket-Server (`/ws?room=CODE`) mit 25s-Heartbeat, 30s-Reconnect-Grace-Period, automatischer Host-Migration, optionalem Zug-Timer (Default aus; `10–90s` pro ganzem Zug) und automatischem Schließen leerer Räume.
 
 ### Frontend (`public/`)
 - **`js/engine.js`:** Deterministische Skyjo-Regelmaschine (`PHASES`: `SETUP_FLIP`, `CHOOSE_DRAW`, `PLACE_DISCARD`, `DECIDE_DRAWN`, `MUST_FLIP`, `ROUND_OVER`, `GAME_OVER`).
@@ -41,7 +41,7 @@ Die gesamte Spiellogik (`public/js/engine.js`) und Bot-KI (`public/js/bot.js`, `
 
 ## 3. PWA & Caching-Strategie
 
-- **`public/sw.js` (`skyjo-pwa-v18`):**
+- **`public/sw.js` (`skyjo-pwa-v23`):**
   - Precacht alle App-Shell-Assets beim `install` mit `{ cache: 'no-cache' }` (umgeht veraltete Browser-HTTP-Caches).
   - Ignoriert `/api/*` und `/ws` strikt.
   - Navigation (`mode === 'navigate'`): **Network-First** mit Offline-Fallback auf `/index.html`.

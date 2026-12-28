@@ -451,16 +451,17 @@
                 </summary>
                 <div class="disclosure-body">
                   <div class="setting-block">
-                    <div class="setting-head">
-                      <span class="muted-tiny">Zug-Timer (optional)</span>
-                      <strong id="mp-timer-val" class="setting-badge">Aus</strong>
+                    <div class="setting-row">
+                      <span id="mp-timer-label" class="muted-tiny">Zug-Timer</span>
+                      <button id="mp-timer-toggle" class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="mp-timer-label"></button>
                     </div>
-                    <div id="mp-timer-picker" class="chip-row" role="group" aria-label="Zug-Timer wählen">
-                      <button class="chip-btn active" data-timer="0" type="button">Aus</button>
-                      <button class="chip-btn" data-timer="30" type="button">30s</button>
-                      <button class="chip-btn" data-timer="45" type="button">45s</button>
-                      <button class="chip-btn" data-timer="60" type="button">60s</button>
-                      <button class="chip-btn" data-timer="90" type="button">90s</button>
+                    <div id="mp-timer-control" class="setting-row hidden">
+                      <span class="muted-tiny">Zeit pro Zug</span>
+                      <div class="stepper" role="group" aria-label="Zeit pro Zug">
+                        <button id="mp-timer-dec" class="stepper-btn" type="button" aria-label="Weniger Zeit pro Zug">−</button>
+                        <strong id="mp-timer-val" class="stepper-val wide">30 s</strong>
+                        <button id="mp-timer-inc" class="stepper-btn" type="button" aria-label="Mehr Zeit pro Zug">+</button>
+                      </div>
                     </div>
                   </div>
                   <div class="card-divider"></div>

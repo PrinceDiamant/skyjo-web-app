@@ -44,5 +44,5 @@ Exakte verfügbare Methoden auf `sound`:
 - `setView()` setzt immer `window.scrollTo({ top: 0, left: 0, behavior: 'instant' })` und `.page-scroll.scrollTop = 0`.
 
 ### Falle 7: PWA-Caching bei Änderungen
-- Der Service Worker (`public/sw.js`) nutzt `CACHE_NAME = 'skyjo-pwa-v18'` + `{ cache: 'no-cache' }`, und `server.js` sendet `Cache-Control: no-cache` + `ETag` auf `.js/.css/.html/.json`.
+- Der Service Worker (`public/sw.js`) nutzt `CACHE_NAME = 'skyjo-pwa-v23'` + `{ cache: 'no-cache' }`, und `server.js` sendet `Cache-Control: no-cache` + `ETag` auf `.js/.css/.html/.json`.
 - **Nach jeder Änderung an `public/`:** `CACHE_NAME` in `public/sw.js` um 1 erhöhen (und neue Dateien in `PRECACHE_ASSETS` eintragen!).

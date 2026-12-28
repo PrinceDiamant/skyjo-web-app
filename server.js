@@ -5,7 +5,7 @@
  * - Cookie-based session management (HttpOnly, SameSite=Lax) so browser reloads
  *   seamlessly reconnect players without losing their seat or breaking the game.
  * - Authoritative server-side game logic (anti-cheat: clients never receive hidden
- *   card values, deck contents, or another player's drawn deck card).
+ *   card values or deck contents; a drawn card is intentionally visible to everyone).
  * - Room creation & joining by 5-char room code (2-8 players).
  * - Host controls: player count (2-8), game end (50-100 pts or rounds), optional
  *   turn timer, individual bot difficulties for empty slots + replacement bot default.
@@ -155,7 +155,7 @@ function createRoom(hostSession, hostName) {
       endMode: 'points', // 'points' | 'rounds'
       targetPoints: 100, // 50..100
       targetRounds: 5, // 1..15
-      turnTimerSeconds: 0, // 0 = off, or 30, 45, 60, 90
+      turnTimerSeconds: 0, // 0 = off, or 10..90 (per whole turn)
       replacementBotDifficulty: 'medium',
       // Individual difficulties for explicitly added bots
       botSlotDifficulties: [],
@@ -166,6 +166,7 @@ function createRoom(hostSession, hostName) {
     botTimer: null,
     turnTimer: null,
     turnDeadline: null,
+    turnTimerKey: null, // identifies the turn (or setup phase) turnDeadline belongs to
     roundReadySessions: new Set(),
   };
 
@@ -235,6 +236,7 @@ function clearRoomTimers(room) {
     room.turnTimer = null;
   }
   room.turnDeadline = null;
+  room.turnTimerKey = null;
   for (const h of room.humans.values()) {
     if (h.rejoinTimer) {
       clearTimeout(h.rejoinTimer);
@@ -574,6 +576,29 @@ function startMultiplayerGame(room) {
   return { ok: true };
 }
 
+/**
+ * Key of the timed unit currently running: one whole human turn or one setup phase.
+ * null = nothing to time (bot turn, round/game over).
+ */
+function getTurnTimerKey(game) {
+  if (!game || game.phase === PHASES.ROUND_OVER || game.phase === PHASES.GAME_OVER) return null;
+  if (game.phase === PHASES.SETUP_FLIP) return `setup:${game.roundNumber}`;
+  const active = game.players[game.activePlayerIndex];
+  return active && !active.isBot ? `turn:${game.turnCounter}` : null;
+}
+
+/**
+ * Remaining ms of the current turn. Starts the deadline only once per turn, so
+ * mid-turn actions (draw, discard) and reconnects never extend it.
+ */
+function armTurnDeadline(room) {
+  if (room.turnDeadline === null) {
+    room.turnDeadline = Date.now() + room.settings.turnTimerSeconds * 1000;
+    broadcastRoomState(room);
+  }
+  return Math.max(0, room.turnDeadline - Date.now());
+}
+
 function scheduleGameAutomation(room) {
   if (room.botTimer) {
     clearTimeout(room.botTimer);
@@ -583,7 +608,11 @@ function scheduleGameAutomation(room) {
     clearTimeout(room.turnTimer);
     room.turnTimer = null;
   }
-  room.turnDeadline = null;
+  const timerKey = getTurnTimerKey(room.game);
+  if (timerKey === null || timerKey !== room.turnTimerKey) {
+    room.turnDeadline = null;
+  }
+  room.turnTimerKey = timerKey;
 
   if (!room.game || room.status !== 'playing') return;
   const g = room.game;
@@ -616,9 +645,7 @@ function scheduleGameAutomation(room) {
 
     // Optional turn timer also gently guards setup phase if enabled
     if (room.settings.turnTimerSeconds > 0) {
-      const limitMs = room.settings.turnTimerSeconds * 1000;
-      room.turnDeadline = Date.now() + limitMs;
-      broadcastRoomState(room);
+      const remainingMs = armTurnDeadline(room);
       room.turnTimer = setTimeout(() => {
         room.turnTimer = null;
         room.turnDeadline = null;
@@ -632,7 +659,7 @@ function scheduleGameAutomation(room) {
         }
         broadcastRoomState(room, { notice: 'Startkarten-Timer abgelaufen – automatisch aufgedeckt.' });
         scheduleGameAutomation(room);
-      }, limitMs);
+      }, remainingMs);
     }
     return;
   }
@@ -669,9 +696,7 @@ function scheduleGameAutomation(room) {
 
   // Human turn: if optional turn timer is configured, arm it
   if (room.settings.turnTimerSeconds > 0) {
-    const limitMs = room.settings.turnTimerSeconds * 1000;
-    room.turnDeadline = Date.now() + limitMs;
-    broadcastRoomState(room);
+    const remainingMs = armTurnDeadline(room);
 
     const expectedTurnCounter = g.turnCounter;
     room.turnTimer = setTimeout(() => {
@@ -700,7 +725,7 @@ function scheduleGameAutomation(room) {
         notice: `Zugzeit von ${current.name} abgelaufen – Zug wurde automatisch ausgeführt.`,
       });
       scheduleGameAutomation(room);
-    }, limitMs);
+    }, remainingMs);
   }
 }
 
@@ -958,9 +983,8 @@ wss.on('connection', (ws, req) => {
         );
       }
       if (s.turnTimerSeconds !== undefined) {
-        const allowed = [0, 30, 45, 60, 90];
-        const parsed = Number(s.turnTimerSeconds);
-        room.settings.turnTimerSeconds = allowed.includes(parsed) ? parsed : 0;
+        const secs = Math.round(Number(s.turnTimerSeconds) || 0);
+        room.settings.turnTimerSeconds = secs <= 0 ? 0 : Math.max(10, Math.min(90, secs));
       }
       if (s.replacementBotDifficulty !== undefined) {
         room.settings.replacementBotDifficulty = normalizeDifficulty(s.replacementBotDifficulty);

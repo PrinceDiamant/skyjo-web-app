@@ -19,7 +19,7 @@
 4. **Spielende-Grenzen:**
    - `targetPoints`: **`50` bis `200`** (Default `100`, Presets `50` / `100` / `Eigene` in 5er-Schritten).
    - `targetRounds`: **`1` bis `15`** (Default `5`).
-   - `turnTimerSeconds`: `0` (Aus), `30`, `45`, `60` oder `90`.
+   - `turnTimerSeconds`: `0` (Aus, Default) oder `10` bis `90`. In der Lobby per Schalter; Einschalten startet bei `30`, danach `+/−` in 10er-Schritten. Gilt **pro ganzem Zug** (bzw. pro Startkarten-Phase): Ziehen, Abwerfen oder ein Reconnect verlängern die Zeit nicht (`armTurnDeadline`).
 5. **QR-Code & Einladungs-Links:**
    - Direkt-Link-Format: `https://<host>/?room=<CODE>`.
    - `server.js` leitet `GET *` (außer `/api/*`) auf `public/index.html` weiter; `app.js` liest `?room=CODE` beim Start aus und tritt automatisch bei.
