@@ -1201,6 +1201,14 @@ function handleMultiplayerRoomState(roomMsg) {
       if (roomMsg.game.phase === PHASES.ROUND_OVER) sound.playRoundOver();
       if (roomMsg.game.phase === PHASES.GAME_OVER) sound.playWin();
     }
+    if (prevGame?.phase === PHASES.GAME_OVER && roomMsg.game.phase !== PHASES.GAME_OVER) {
+      // Rematch: a new game, never animate or compare against the finished one
+      appState.prevRenderedGame = null;
+      appState.prevMyBoardSnap = null;
+      appState.lastFinalRoundShownKey = null;
+      closeModal('modal-opponent');
+      closeModal('modal-scoreboard');
+    }
     appState.currentViewState = roomMsg.game;
     renderGameTable(roomMsg.game, roomMsg);
   }
@@ -2089,14 +2097,25 @@ function renderSummaryModal(game, mpRoom, myId) {
     if (isOver) {
       if (mpRoom.isHost) {
         const lobbyBtn = document.createElement('button');
-        lobbyBtn.className = 'btn btn-amber btn-block';
+        lobbyBtn.className = 'btn btn-surface';
         lobbyBtn.type = 'button';
-        lobbyBtn.textContent = 'Zurück in die Lobby (Rematch)';
+        lobbyBtn.textContent = 'Zur Lobby';
         lobbyBtn.addEventListener('click', () => sendMpMessage({ type: 'return_to_lobby' }));
-        actionsEl.appendChild(lobbyBtn);
+
+        const againBtn = document.createElement('button');
+        againBtn.className = 'btn btn-amber';
+        againBtn.type = 'button';
+        againBtn.textContent = 'Nochmal spielen';
+        againBtn.disabled = mpRoom.lobby.humanCount < 2;
+        againBtn.addEventListener('click', () => sendMpMessage({ type: 'start_game' }));
+        actionsEl.append(lobbyBtn, againBtn);
       } else {
+        const waitHint = document.createElement('span');
+        waitHint.className = 'muted-text summary-wait-hint';
+        waitHint.textContent = 'Warte auf den Host …';
+        actionsEl.appendChild(waitHint);
         const leaveBtn = document.createElement('button');
-        leaveBtn.className = 'btn btn-ghost';
+        leaveBtn.className = 'btn btn-ghost btn-sm';
         leaveBtn.type = 'button';
         leaveBtn.textContent = 'Raum verlassen';
         leaveBtn.addEventListener('click', () => leaveMultiplayerRoom());

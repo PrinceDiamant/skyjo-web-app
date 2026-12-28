@@ -2475,6 +2475,10 @@ html[data-theme='light'] .conn-banner {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.summary-wait-hint {
+  margin-right: auto;
+  align-self: center;
+}
 .modal-actions.stack-actions {
   flex-direction: column;
 }
