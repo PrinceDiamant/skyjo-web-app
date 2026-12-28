@@ -1227,8 +1227,7 @@ function handleMultiplayerRoomState(roomMsg) {
       else if (ev.type === 'drew_deck' || ev.type === 'drew_discard') sound.playTap();
     }
     if (prevGame && roomMsg.game.phase !== prevGame.phase) {
-      if (roomMsg.game.phase === PHASES.ROUND_OVER) sound.playRoundOver();
-      if (roomMsg.game.phase === PHASES.GAME_OVER) sound.playWin();
+      playEndSound(roomMsg.game, roomMsg.myPlayerId);
     }
     appState.currentViewState = roomMsg.game;
     renderGameTable(roomMsg.game, roomMsg);
@@ -1906,6 +1905,18 @@ function dispatchPlayerAction(action) {
   }
 }
 
+function playEndSound(game, myId) {
+  if (game.phase === PHASES.GAME_OVER) {
+    if (game.winners.includes(myId)) sound.playWin();
+    else sound.playLose(true);
+  } else if (game.phase === PHASES.ROUND_OVER) {
+    const best = Math.min(...game.players.map((p) => p.lastRoundScore));
+    const me = game.players.find((p) => p.id === myId);
+    if (me?.lastRoundScore === best) sound.playRoundOver();
+    else sound.playLose();
+  }
+}
+
 function processActionFeedback(events, isHuman) {
   if (!Array.isArray(events)) return;
   for (const ev of events) {
@@ -1919,10 +1930,8 @@ function processActionFeedback(events, isHuman) {
       sound.playTriple();
       if (isHuman && appState.mode === 'single') recordSingleplayerTriple();
       showToast('Drilling abgeräumt! −Spalte', 1800);
-    } else if (ev.type === 'round_ended') {
-      sound.playRoundOver();
-    } else if (ev.type === 'game_over') {
-      sound.playWin();
+    } else if (ev.type === 'round_over' || ev.type === 'game_over') {
+      playEndSound(appState.spRawState, 'me');
     }
   }
 }

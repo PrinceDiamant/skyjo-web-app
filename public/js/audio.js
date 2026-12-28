@@ -181,6 +181,28 @@ class SoundManager {
     });
   }
 
+  // Soft falling notes; a lost game gets a longer, lower phrase than a lost round
+  playLose(isGameOver = false) {
+    this.vibrate(isGameOver ? [40, 60, 40] : 30);
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = isGameOver ? [392, 329.63, 261.63, 196] : [329.63, 261.63];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.15;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.1, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
   playFinalRound() {
     this.vibrate([35, 45, 70]);
     const ctx = this._ensureContext();

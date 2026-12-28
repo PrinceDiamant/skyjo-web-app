@@ -24,7 +24,7 @@ Dieses Dokument schützt dich vor subtilen Bugs und Regressionen, die wir währe
 Exakte verfügbare Methoden auf `sound`:
 - `isEnabled()`, `toggle()` *(es gibt **kein** `setEnabled()`!)*
 - `playTap()` *(es gibt **kein** `playDraw()`!)*
-- `playFlip()`, `playSwap()`, `playTriple()`, `playYourTurn()`, `playRoundOver()`, `playWin()`, `playFinalRound()`, `vibrate(pattern)`.
+- `playFlip()`, `playSwap()`, `playTriple()`, `playYourTurn()`, `playRoundOver()` *(Runde gewonnen)*, `playWin()` *(Partie gewonnen)*, `playLose(isGameOver)`, `playFinalRound()`, `vibrate(pattern)`.
 
 ### Falle 3: Überlappung in der Stapel-Mitte (`#piles-stage` + `.table-action-row`)
 - **Niemals** den Button `Abwerfen & aufdecken` oder Text-Tags wieder *in* `#drawn-spotlight` neben `Stapel` und `Ablage` schieben!
